@@ -68,6 +68,26 @@ defmodule Butler.ProvidersTest do
     assert resolved.adapter == OpenAICompatible
   end
 
+  test "custom openai-compatible providers can be ready without an api key" do
+    resolved =
+      Providers.resolved_provider(
+        provider: :local_ollama,
+        providers: [
+          local_ollama: [
+            name: "Local Ollama",
+            adapter: OpenAICompatible,
+            api_base: "http://127.0.0.1:11434/v1",
+            default_model: "llama3.2:1b",
+            requires_api_key: false
+          ]
+        ]
+      )
+
+    assert resolved.id == :local_ollama
+    assert resolved.ready?
+    assert resolved.model == "llama3.2:1b"
+  end
+
   test "ignores blank top-level env overrides when nested provider options supply the model" do
     original_model = System.get_env("BUTLER_MODEL")
     original_provider = System.get_env("BUTLER_PROVIDER")

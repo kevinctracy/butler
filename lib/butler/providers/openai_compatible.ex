@@ -10,8 +10,8 @@ defmodule Butler.Providers.OpenAICompatible do
   end
 
   @impl true
-  def chat(messages, %{provider_settings: settings} = context) do
-    if blank?(settings.api_key) do
+  def chat(messages, %{provider: provider, provider_settings: settings} = context) do
+    if provider_requires_api_key?(provider) and blank?(settings.api_key) do
       {:error, :missing_api_key}
     else
       request_body =
@@ -55,7 +55,7 @@ defmodule Butler.Providers.OpenAICompatible do
   @impl true
   def status(settings, definition) do
     cond do
-      blank?(settings.api_key) ->
+      definition.requires_api_key and blank?(settings.api_key) ->
         %{
           code: :missing_api_key,
           message: missing_api_key_message(definition),
@@ -115,11 +115,14 @@ defmodule Butler.Providers.OpenAICompatible do
   end
 
   defp authorization_headers(settings) do
-    Keyword.merge(
-      [{"authorization", "Bearer #{settings.api_key}"}],
-      settings.headers || []
-    )
+    auth_headers =
+      if blank?(settings.api_key), do: [], else: [{"authorization", "Bearer #{settings.api_key}"}]
+
+    Keyword.merge(auth_headers, settings.headers || [])
   end
+
+  defp provider_requires_api_key?(%{requires_api_key: false}), do: false
+  defp provider_requires_api_key?(_provider), do: true
 
   defp extract_output_text(%{"choices" => [%{"message" => %{"content" => content}} | _rest]})
        when is_binary(content) and content != "",
