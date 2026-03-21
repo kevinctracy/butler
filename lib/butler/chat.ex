@@ -482,6 +482,13 @@ defmodule Butler.Chat do
     candidates =
       [content | extract_fenced_json_blocks(content)]
       |> Enum.reject(&blank?/1)
+      |> Enum.flat_map(fn candidate ->
+        if probably_json_candidate?(candidate) do
+          [candidate, sanitize_json_candidate(candidate)]
+        else
+          [candidate]
+        end
+      end)
       |> Enum.uniq()
 
     Enum.find_value(candidates, :error, fn candidate ->
@@ -500,6 +507,44 @@ defmodule Butler.Chat do
   defp extract_fenced_json_blocks(content) do
     Regex.scan(~r/```(?:json)?\s*(\{.*?\})\s*```/s, content, capture: :all_but_first)
     |> Enum.map(fn [json] -> json end)
+  end
+
+  defp sanitize_json_candidate(content) do
+    content
+    |> strip_code_fences()
+    |> extract_outer_json_object()
+    |> strip_js_style_comments()
+    |> strip_trailing_commas()
+    |> String.trim()
+  end
+
+  defp probably_json_candidate?(content) do
+    trimmed = String.trim_leading(content)
+
+    String.starts_with?(trimmed, "{") or
+      String.contains?(content, "```") or
+      String.contains?(String.downcase(content), "json response")
+  end
+
+  defp strip_code_fences(content) do
+    content
+    |> String.replace(~r/```(?:json)?/u, "")
+    |> String.replace("```", "")
+  end
+
+  defp extract_outer_json_object(content) do
+    case Regex.run(~r/\{.*\}/s, content) do
+      [json] -> json
+      _other -> content
+    end
+  end
+
+  defp strip_js_style_comments(content) do
+    Regex.replace(~r/\s+\/\/[^\n\r]*/u, content, "")
+  end
+
+  defp strip_trailing_commas(content) do
+    Regex.replace(~r/,\s*([}\]])/u, content, "\\1")
   end
 
   defp summarize_schema(%{"type" => "object"} = schema), do: summarize_schema_object(schema)

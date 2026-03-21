@@ -116,6 +116,56 @@ defmodule Butler.ChatTest do
     end
   end
 
+  defmodule CommentedJsonProvider do
+    @behaviour Butler.Providers.Provider
+
+    @impl true
+    def display_name, do: "Commented JSON"
+
+    @impl true
+    def capabilities, do: %{tools: true, streaming: false, reasoning: true}
+
+    @impl true
+    def chat(messages, _context) do
+      tool_messages = Enum.filter(messages, &(&1[:role] == :tool))
+
+      response =
+        case tool_messages do
+          [] ->
+            """
+            Here is the JSON response:
+            ```json
+            {
+              "assistant_message": "Listing organizations first.",
+              "tool_calls": [
+                {
+                  "name": "list_organizations",
+                  "arguments": {
+                    "scope": "read" // valid scope
+                  }
+                }
+              ],
+              "done": false
+            }
+            ```
+            """
+
+          _tool_messages ->
+            """
+            ```json
+            {
+              "assistant_message": "Nightfall Esports, Riverton Athletics",
+              "tool_calls": [],
+              "done": true
+            }
+            ```
+            """
+        end
+
+      {:ok, %{content: response}}
+    end
+  end
+
   defmodule InvalidPlanProvider do
     @behaviour Butler.Providers.Provider
 
@@ -317,6 +367,29 @@ defmodule Butler.ChatTest do
                  fenced_json: [
                    name: "Fenced JSON",
                    adapter: FencedJsonProvider,
+                   requires_api_key: false,
+                   requires_model: false
+                 ]
+               ]
+             )
+
+    assert response.content == "Nightfall Esports, Riverton Athletics"
+    assert Enum.map(response.steps, & &1.tool) == ["list_organizations"]
+  end
+
+  test "parses commented fenced JSON from weaker local models" do
+    assert {:ok, response} =
+             Chat.chat(
+               [%{role: :user, content: "List my organizations"}],
+               provider: :commented_json,
+               tools: [ListOrganizationsTool],
+               execute_tool: fn "list_organizations", %{"scope" => "read"}, _context ->
+                 {:ok, %{content: "Nightfall Esports, Riverton Athletics"}}
+               end,
+               providers: [
+                 commented_json: [
+                   name: "Commented JSON",
+                   adapter: CommentedJsonProvider,
                    requires_api_key: false,
                    requires_model: false
                  ]
