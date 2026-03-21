@@ -6,19 +6,30 @@ defmodule Butler.Config do
   def from_opts(opts) when is_list(opts) do
     app_config = Application.get_env(:butler, Butler, [])
 
+    preferred_provider =
+      present(opts[:provider]) ||
+        present(app_config[:provider]) ||
+        present(System.get_env("BUTLER_PROVIDER")) ||
+        @default_provider
+
+    model_override =
+      present(opts[:model]) ||
+        present(app_config[:model]) ||
+        present(System.get_env("BUTLER_MODEL"))
+
+    api_base_override =
+      present(opts[:api_base]) ||
+        present(app_config[:api_base]) ||
+        present(System.get_env("BUTLER_API_BASE"))
+
     %{
-      preferred_provider:
-        opts[:provider] ||
-          app_config[:provider] ||
-          System.get_env("BUTLER_PROVIDER") ||
-          @default_provider,
+      preferred_provider: preferred_provider,
       fallback_providers:
         opts[:fallback_providers] ||
           app_config[:fallback_providers] ||
           parse_fallback_providers(System.get_env("BUTLER_FALLBACK_PROVIDERS")),
-      model_override: opts[:model] || app_config[:model] || System.get_env("BUTLER_MODEL"),
-      api_base_override:
-        opts[:api_base] || app_config[:api_base] || System.get_env("BUTLER_API_BASE"),
+      model_override: model_override,
+      api_base_override: api_base_override,
       provider_options:
         Keyword.merge(
           Keyword.get(app_config, :provider_options, []),
@@ -79,6 +90,17 @@ defmodule Butler.Config do
   end
 
   def provider_options(_all_options, _provider), do: []
+
+  defp present(value) when value in [nil, ""], do: nil
+
+  defp present(value) when is_binary(value) do
+    case String.trim(value) do
+      "" -> nil
+      trimmed -> trimmed
+    end
+  end
+
+  defp present(value), do: value
 
   defp resolved_model(provider_definition, provider_options, override, true) do
     override || provider_options[:model] || provider_definition.default_model
