@@ -256,6 +256,8 @@ defmodule Butler.Providers do
       id: definition.id,
       adapter: definition.adapter,
       name: definition.name,
+      requires_api_key: definition.requires_api_key,
+      requires_model: definition.requires_model,
       capabilities: capabilities(definition),
       model: settings.model,
       api_base: settings.api_base,
