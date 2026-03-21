@@ -166,6 +166,49 @@ defmodule Butler.ChatTest do
     end
   end
 
+  defmodule VariantKeyJsonProvider do
+    @behaviour Butler.Providers.Provider
+
+    @impl true
+    def display_name, do: "Variant Key JSON"
+
+    @impl true
+    def capabilities, do: %{tools: true, streaming: false, reasoning: true}
+
+    @impl true
+    def chat(messages, _context) do
+      tool_messages = Enum.filter(messages, &(&1[:role] == :tool))
+
+      response =
+        case tool_messages do
+          [] ->
+            """
+            {
+              "assistant_message": "Listing organizations first.",
+              "tool Calls": [
+                {
+                  "name": "list_organizations",
+                  "arguments": {}
+                }
+              ],
+              "done": false
+            }
+            """
+
+          _tool_messages ->
+            """
+            {
+              "assistant_message": "Nightfall Esports, Riverton Athletics",
+              "tool_calls": [],
+              "done": true
+            }
+            """
+        end
+
+      {:ok, %{content: response}}
+    end
+  end
+
   defmodule InvalidPlanProvider do
     @behaviour Butler.Providers.Provider
 
@@ -390,6 +433,29 @@ defmodule Butler.ChatTest do
                  commented_json: [
                    name: "Commented JSON",
                    adapter: CommentedJsonProvider,
+                   requires_api_key: false,
+                   requires_model: false
+                 ]
+               ]
+             )
+
+    assert response.content == "Nightfall Esports, Riverton Athletics"
+    assert Enum.map(response.steps, & &1.tool) == ["list_organizations"]
+  end
+
+  test "parses tool call envelopes with weak-model key spacing and casing variants" do
+    assert {:ok, response} =
+             Chat.chat(
+               [%{role: :user, content: "List my organizations"}],
+               provider: :variant_key_json,
+               tools: [ListOrganizationsTool],
+               execute_tool: fn "list_organizations", %{}, _context ->
+                 {:ok, %{content: "Nightfall Esports, Riverton Athletics"}}
+               end,
+               providers: [
+                 variant_key_json: [
+                   name: "Variant Key JSON",
+                   adapter: VariantKeyJsonProvider,
                    requires_api_key: false,
                    requires_model: false
                  ]

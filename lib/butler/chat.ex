@@ -321,6 +321,8 @@ defmodule Butler.Chat do
       true ->
         case parse_json_envelope(response.content) do
           {:ok, envelope} ->
+            envelope = normalize_envelope_keys(envelope)
+
             %{
               assistant_message:
                 envelope["assistant_message"] || envelope["message"] || envelope["content"] || "",
@@ -494,6 +496,7 @@ defmodule Butler.Chat do
     Enum.find_value(candidates, :error, fn candidate ->
       case Jason.decode(candidate) do
         {:ok, %{} = envelope} ->
+          envelope = normalize_envelope_keys(envelope)
           if valid_agent_envelope?(envelope), do: {:ok, envelope}, else: nil
 
         _error ->
@@ -556,6 +559,24 @@ defmodule Butler.Chat do
       Map.has_key?(envelope, "assistant_message") or
       Map.has_key?(envelope, "message") or
       Map.has_key?(envelope, "done")
+  end
+
+  defp normalize_envelope_keys(value) when is_map(value) do
+    value
+    |> Enum.map(fn {key, nested} -> {normalize_envelope_key(key), normalize_envelope_keys(nested)} end)
+    |> Map.new()
+  end
+
+  defp normalize_envelope_keys(value) when is_list(value), do: Enum.map(value, &normalize_envelope_keys/1)
+  defp normalize_envelope_keys(value), do: value
+
+  defp normalize_envelope_key(key) when is_atom(key), do: key |> Atom.to_string() |> normalize_envelope_key()
+
+  defp normalize_envelope_key(key) when is_binary(key) do
+    key
+    |> String.trim()
+    |> String.downcase()
+    |> String.replace(~r/[^a-z0-9]+/u, "_")
   end
 
   defp summarize_schema_object(schema) do
