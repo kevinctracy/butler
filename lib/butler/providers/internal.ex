@@ -169,6 +169,10 @@ defmodule Butler.Providers.Internal do
   end
 
   defp payload_content(%{"content" => content}, _tool_name) when is_binary(content), do: content
-  defp payload_content(%{} = payload, tool_name), do: "Completed `#{tool_name}` with #{Jason.encode!(payload)}"
-  defp payload_content(payload, tool_name), do: "Completed `#{tool_name}` with #{inspect(payload)}"
+
+  defp payload_content(%{} = payload, tool_name),
+    do: "Completed `#{tool_name}` with #{Jason.encode!(payload)}"
+
+  defp payload_content(payload, tool_name),
+    do: "Completed `#{tool_name}` with #{inspect(payload)}"
 end
