@@ -6,6 +6,8 @@ defmodule Butler.Providers.OpenAI do
   extracted text output plus usage metadata.
   """
 
+  alias Butler.Providers.HTTPHelpers
+
   @behaviour Butler.Providers.Provider
 
   @impl true
@@ -105,28 +107,7 @@ defmodule Butler.Providers.OpenAI do
 
   defp extract_output_text(_body), do: "The provider returned an empty response."
 
-  defp extract_error_message(%{"error" => %{"message" => message}}) when is_binary(message),
-    do: message
-
-  defp extract_error_message(body), do: "Provider request failed: #{inspect(body)}"
-
-  defp classify_http_error(status, body) when status in [408, 409, 425, 429] do
-    {:http_error, status, extract_error_message(body)}
-  end
-
-  defp classify_http_error(status, body) when status >= 500 do
-    {:server_error, status, extract_error_message(body)}
-  end
-
-  defp classify_http_error(_status, body), do: extract_error_message(body)
-
-  defp classify_request_error(%Req.TransportError{reason: :timeout}),
-    do: {:timeout, "request timed out"}
-
-  defp classify_request_error(%Req.TransportError{reason: :econnrefused}),
-    do: {:request_failed, :econnrefused}
-
-  defp classify_request_error(exception), do: {:request_failed, Exception.message(exception)}
-
-  defp blank?(value), do: value in [nil, ""]
+  defp classify_http_error(status, body), do: HTTPHelpers.classify_http_error(status, body)
+  defp classify_request_error(exception), do: HTTPHelpers.classify_request_error(exception)
+  defp blank?(value), do: HTTPHelpers.blank?(value)
 end

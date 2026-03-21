@@ -420,6 +420,9 @@ defmodule Butler.Providers do
   defp normalize_config_provider(provider) when is_atom(provider), do: provider
 
   defp normalize_config_provider(provider) when is_binary(provider) do
+    # String.to_atom is intentional: provider names come from app config (not
+    # user HTTP input) and are sanitized to [a-z0-9_]+ before conversion, so
+    # the atom table impact is bounded and controlled by the app operator.
     provider
     |> String.trim()
     |> String.downcase()

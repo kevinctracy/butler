@@ -124,7 +124,7 @@ defmodule Butler.Providers.Internal do
 
   defp tool_score(tool, tokens, message) do
     haystack =
-      [tool.name, tool.description, tool.scope && Atom.to_string(tool.scope)]
+      [tool.name, tool.description, tool.scope && to_string(tool.scope)]
       |> Enum.reject(&is_nil/1)
       |> Enum.join(" ")
       |> String.downcase()

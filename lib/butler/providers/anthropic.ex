@@ -16,5 +16,13 @@ defmodule Butler.Providers.Anthropic do
   end
 
   @impl true
-  def chat(_messages, _context), do: {:error, :not_implemented}
+  def chat(_messages, _context) do
+    raise """
+    The Anthropic provider adapter is not yet implemented.
+
+    To use Anthropic models with Butler today, configure an OpenAI-compatible
+    provider pointing at an Anthropic-compatible proxy (e.g. OpenRouter), or
+    use `provider: :openrouter` with an Anthropic model slug.
+    """
+  end
 end

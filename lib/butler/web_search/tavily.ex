@@ -10,6 +10,15 @@ defmodule Butler.WebSearch.Tavily do
   @impl true
   def search(query, opts) when is_binary(query) do
     api_key = opts[:api_key]
+
+    if blank?(api_key) do
+      {:error, "Tavily API key is not configured. Set TAVILY_API_KEY to enable web search."}
+    else
+      do_search(query, api_key, opts)
+    end
+  end
+
+  defp do_search(query, api_key, opts) do
     api_base = opts[:api_base] || @default_api_base
     max_results = opts[:max_results] || 5
 
@@ -66,4 +75,6 @@ defmodule Butler.WebSearch.Tavily do
   defp maybe_put(map, _key, nil), do: map
   defp maybe_put(map, _key, []), do: map
   defp maybe_put(map, key, value), do: Map.put(map, key, value)
+
+  defp blank?(value), do: value in [nil, ""]
 end

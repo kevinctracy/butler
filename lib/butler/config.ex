@@ -3,6 +3,68 @@ defmodule Butler.Config do
 
   @default_provider :internal
 
+  @known_env_vars ~w(
+    BUTLER_PROVIDER
+    BUTLER_MODEL
+    BUTLER_API_BASE
+    BUTLER_FALLBACK_PROVIDERS
+    BUTLER_ALLOW_INTERNAL_FALLBACK
+  )
+
+  @doc """
+  Validates Butler's environment configuration at startup.
+
+  Call this from your application's `start/2` callback to catch misconfigured
+  environment variables before the first chat request. Returns `:ok` on success
+  or raises `ArgumentError` with a descriptive message.
+
+  Checks for:
+  - Unrecognized `BUTLER_*` environment variables (likely typos)
+  - `BUTLER_ALLOW_INTERNAL_FALLBACK` set to an unrecognized value
+  """
+  def validate!(opts \\ []) do
+    check_unknown_butler_env_vars()
+    check_boolean_env_var("BUTLER_ALLOW_INTERNAL_FALLBACK")
+    _ = from_opts(opts)
+    :ok
+  end
+
+  defp check_unknown_butler_env_vars do
+    System.get_env()
+    |> Enum.filter(fn {key, _val} -> String.starts_with?(key, "BUTLER_") end)
+    |> Enum.reject(fn {key, _val} -> key in @known_env_vars end)
+    |> case do
+      [] ->
+        :ok
+
+      unknowns ->
+        names = Enum.map_join(unknowns, ", ", fn {key, _} -> key end)
+
+        raise ArgumentError,
+              "Unknown Butler environment variable(s): #{names}. " <>
+                "Known variables: #{Enum.join(@known_env_vars, ", ")}. " <>
+                "Check for typos."
+    end
+  end
+
+  defp check_boolean_env_var(name) do
+    case System.get_env(name) do
+      nil ->
+        :ok
+
+      value ->
+        downcased = value |> String.trim() |> String.downcase()
+
+        if downcased in ["true", "false", "1", "0", "yes", "no", ""] do
+          :ok
+        else
+          raise ArgumentError,
+                "#{name} has unrecognized value #{inspect(value)}. " <>
+                  "Expected one of: true, false, 1, 0, yes, no."
+        end
+    end
+  end
+
   def from_opts(opts) when is_list(opts) do
     app_config = Application.get_env(:butler, Butler, [])
 
@@ -214,6 +276,9 @@ defmodule Butler.Config do
   defp normalize_provider_id(provider) when is_atom(provider), do: provider
 
   defp normalize_provider_id(provider) when is_binary(provider) do
+    # String.to_atom is intentional: provider names come from app config (not
+    # user HTTP input) and are sanitized to [a-z0-9_]+ before conversion, so
+    # the atom table impact is bounded and controlled by the app operator.
     provider
     |> String.trim()
     |> String.downcase()

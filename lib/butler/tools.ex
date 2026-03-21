@@ -64,7 +64,7 @@ defmodule Butler.Tools do
     case Map.get(tool, :scope) || Map.get(tool, "scope") do
       nil -> nil
       scope when is_atom(scope) -> scope
-      scope -> scope |> to_string() |> String.downcase() |> String.to_atom()
+      scope -> scope |> to_string() |> String.downcase()
     end
   end
 

@@ -38,6 +38,17 @@ defmodule Butler.Chat do
     end
   end
 
+  @doc """
+  Runs a single-shot intent extraction against the configured provider.
+
+  Returns `{:ok, extraction}` where `extraction` is a map with keys:
+  `:intent`, `:parameters`, `:missing_parameters`, `:confidence`,
+  `:requires_confirmation`, `:clarification_question`, `:provider`,
+  `:provider_name`, `:model`, `:warning`, `:usage`, and `:raw_content`.
+
+  Pass `:intents` in `opts` as a list of intent maps (`:name`, `:description`,
+  `:parameters`) to constrain which intents the model may choose.
+  """
   def extract_intent(messages, opts \\ []) when is_list(messages) do
     intents = normalize_intents(Keyword.get(opts, :intents, []))
     messages = normalize_messages(messages)
@@ -471,6 +482,11 @@ defmodule Butler.Chat do
     end
   end
 
+  # Executes each tool call in `decision.tool_calls` in sequence using the
+  # host-supplied `executor` function. Each successful call appends a tool
+  # result message to the conversation and records a step. Returns
+  # `{:ok, next_state}` when all calls succeed, or `{:error, reason, failed_state}`
+  # on the first failure so the agent loop can surface the error to the user.
   defp execute_tool_calls(state, decision, executor, base_context, max_steps) do
     starting_messages = append_assistant_message(state.messages, decision.assistant_message)
 
@@ -687,9 +703,33 @@ defmodule Butler.Chat do
   end
 
   defp extract_outer_json_object(content) do
-    case Regex.run(~r/\{.*\}/s, content) do
-      [json] -> json
-      _other -> content
+    case :binary.match(content, "{") do
+      :nomatch ->
+        content
+
+      {start, _} ->
+        prefix = binary_part(content, 0, start)
+        suffix = binary_part(content, start, byte_size(content) - start)
+        extract_balanced_braces(suffix, prefix)
+    end
+  end
+
+  defp extract_balanced_braces(string, prefix) do
+    {result, _depth} =
+      String.graphemes(string)
+      |> Enum.reduce_while({"", 0}, fn char, {acc, depth} ->
+        case char do
+          "{" -> {:cont, {acc <> char, depth + 1}}
+          "}" when depth == 1 -> {:halt, {acc <> char, 0}}
+          "}" -> {:cont, {acc <> char, depth - 1}}
+          _ when depth > 0 -> {:cont, {acc <> char, depth}}
+          _ -> {:cont, {acc, depth}}
+        end
+      end)
+
+    case result do
+      "" -> prefix <> string
+      json -> json
     end
   end
 
