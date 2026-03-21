@@ -145,9 +145,15 @@ defmodule Butler.Providers do
     registry = registry(opts)
     config = Config.from_opts(opts)
     preferred_id = normalize_provider(config.preferred_provider, registry)
-    definition = provider_definition!(preferred_id, registry)
 
-    provider_summary(definition, resolved_provider(opts).id, config, registry)
+    case preferred_id do
+      nil ->
+        unavailable_provider_summary(config)
+
+      _provider ->
+        definition = provider_definition!(preferred_id, registry)
+        provider_summary(definition, resolved_provider(opts).id, config, registry)
+    end
   end
 
   def resolved_provider(opts \\ []) do
@@ -155,25 +161,36 @@ defmodule Butler.Providers do
     config = Config.from_opts(opts)
     preferred_id = normalize_provider(config.preferred_provider, registry)
 
-    summary =
-      provider_summary(
-        provider_definition!(preferred_id, registry),
-        preferred_id,
-        config,
-        registry
-      )
+    case preferred_id do
+      nil ->
+        unavailable_provider_summary(config)
 
-    if summary.ready? or preferred_id == :internal or not config.allow_internal_fallback do
-      summary
-    else
-      fallback =
-        provider_summary(provider_definition!(:internal, registry), :internal, config, registry)
+      _provider ->
+        summary =
+          provider_summary(
+            provider_definition!(preferred_id, registry),
+            preferred_id,
+            config,
+            registry
+          )
 
-      Map.put(
-        fallback,
-        :warning,
-        "#{summary.name} is not ready yet, so Butler is using the internal provider instead."
-      )
+        if summary.ready? or preferred_id == :internal or not config.allow_internal_fallback do
+          summary
+        else
+          fallback =
+            provider_summary(
+              provider_definition!(:internal, registry),
+              :internal,
+              config,
+              registry
+            )
+
+          Map.put(
+            fallback,
+            :warning,
+            "#{summary.name} is not ready yet, so Butler is using the internal provider instead."
+          )
+        end
     end
   end
 
@@ -182,20 +199,36 @@ defmodule Butler.Providers do
     config = Config.from_opts(Keyword.put(opts, :provider, provider))
     provider_id = normalize_provider(provider, registry)
 
-    summary =
-      provider_summary(provider_definition!(provider_id, registry), provider_id, config, registry)
+    case provider_id do
+      nil ->
+        unavailable_provider_summary(config)
 
-    if summary.ready? or summary.id == :internal or not config.allow_internal_fallback do
-      summary
-    else
-      fallback =
-        provider_summary(provider_definition!(:internal, registry), :internal, config, registry)
+      _provider ->
+        summary =
+          provider_summary(
+            provider_definition!(provider_id, registry),
+            provider_id,
+            config,
+            registry
+          )
 
-      Map.put(
-        fallback,
-        :warning,
-        "#{summary.name} is not ready yet, so Butler is using the internal provider instead."
-      )
+        if summary.ready? or summary.id == :internal or not config.allow_internal_fallback do
+          summary
+        else
+          fallback =
+            provider_summary(
+              provider_definition!(:internal, registry),
+              :internal,
+              config,
+              registry
+            )
+
+          Map.put(
+            fallback,
+            :warning,
+            "#{summary.name} is not ready yet, so Butler is using the internal provider instead."
+          )
+        end
     end
   end
 
@@ -266,6 +299,29 @@ defmodule Butler.Providers do
       status: status,
       active?: definition.id == active_id,
       preferred?: definition.id == normalize_provider(config.preferred_provider, registry),
+      warning: nil
+    }
+  end
+
+  defp unavailable_provider_summary(config) do
+    %{
+      id: nil,
+      adapter: nil,
+      name: "No AI Provider",
+      requires_api_key: false,
+      requires_model: false,
+      capabilities: %{tools: false, streaming: false, reasoning: false},
+      model: config.model_override,
+      api_base: config.api_base_override,
+      ready?: false,
+      ready: false,
+      status: %{
+        code: :no_provider_selected,
+        message: "No AI provider is configured for Butler.",
+        ready?: false
+      },
+      active?: false,
+      preferred?: false,
       warning: nil
     }
   end
@@ -342,8 +398,10 @@ defmodule Butler.Providers do
 
   defp provider_definition!(provider, registry), do: Map.fetch!(registry, provider)
 
+  defp normalize_provider(nil, _registry), do: nil
+
   defp normalize_provider(provider, registry) when is_atom(provider) do
-    if Map.has_key?(registry, provider), do: provider, else: :internal
+    if Map.has_key?(registry, provider), do: provider, else: nil
   end
 
   defp normalize_provider(provider, registry) when is_binary(provider) do
@@ -352,12 +410,12 @@ defmodule Butler.Providers do
       |> String.trim()
       |> String.downcase()
 
-    Enum.find_value(Map.keys(registry), :internal, fn candidate ->
+    Enum.find_value(Map.keys(registry), nil, fn candidate ->
       if to_string(candidate) == normalized, do: candidate, else: nil
     end)
   end
 
-  defp normalize_provider(_provider, _registry), do: :internal
+  defp normalize_provider(_provider, _registry), do: nil
 
   defp normalize_config_provider(provider) when is_atom(provider), do: provider
 

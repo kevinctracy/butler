@@ -6,11 +6,17 @@ defmodule Butler.Config do
   def from_opts(opts) when is_list(opts) do
     app_config = Application.get_env(:butler, Butler, [])
 
+    allow_internal_fallback =
+      parse_boolean(
+        bool_override(opts, app_config),
+        true
+      )
+
     preferred_provider =
       present(opts[:provider]) ||
         present(app_config[:provider]) ||
         present(System.get_env("BUTLER_PROVIDER")) ||
-        @default_provider
+        default_provider(allow_internal_fallback)
 
     model_override =
       present(opts[:model]) ||
@@ -24,11 +30,7 @@ defmodule Butler.Config do
 
     %{
       preferred_provider: preferred_provider,
-      allow_internal_fallback:
-        parse_boolean(
-          bool_override(opts, app_config),
-          true
-        ),
+      allow_internal_fallback: allow_internal_fallback,
       fallback_providers:
         opts[:fallback_providers] ||
           app_config[:fallback_providers] ||
@@ -108,6 +110,9 @@ defmodule Butler.Config do
         present(System.get_env("BUTLER_ALLOW_INTERNAL_FALLBACK"))
     end
   end
+
+  defp default_provider(true), do: @default_provider
+  defp default_provider(false), do: nil
 
   defp present(value) when value in [nil, ""], do: nil
 

@@ -158,7 +158,9 @@ defmodule Butler.ChatTest do
                    scope: :read
                  }
                ],
-               execute_tool: fn "get_tournament_setup_blockers", %{"prompt" => _prompt}, _context ->
+               execute_tool: fn "get_tournament_setup_blockers",
+                                %{"prompt" => _prompt},
+                                _context ->
                  {:ok, %{content: "Spring Setup needs divisions.", tournament_ids: [7]}}
                end
              )
@@ -208,6 +210,16 @@ defmodule Butler.ChatTest do
     assert response.content == "Backup provider answered"
     assert response.warning =~ "Private Llama failed at runtime"
     assert response.warning =~ "Trying the next provider"
+  end
+
+  test "returns an error instead of falling back to internal when internal fallback is disabled" do
+    assert {:error, reason} =
+             Chat.chat(
+               [%{role: :user, content: "Ping the assistant"}],
+               allow_internal_fallback: false
+             )
+
+    assert reason == "No AI provider is configured for Butler."
   end
 
   test "adds an MCP-style tool guide to provider instructions" do

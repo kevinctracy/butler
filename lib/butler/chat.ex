@@ -41,6 +41,8 @@ defmodule Butler.Chat do
   def format_error(:missing_api_key), do: "The selected provider is missing its API key."
   def format_error(:missing_model), do: "The selected provider is missing its model."
   def format_error(:missing_api_base), do: "The selected provider is missing its API base."
+  def format_error(:no_provider_selected), do: "No AI provider is configured for Butler."
+  def format_error(:no_provider_available), do: "No reachable AI provider is currently available."
   def format_error(:not_implemented), do: "The selected provider adapter is not implemented yet."
   def format_error(reason) when is_binary(reason), do: reason
   def format_error(reason), do: "Reason: #{inspect(reason)}."

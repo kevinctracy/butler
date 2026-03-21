@@ -43,6 +43,14 @@ defmodule Butler.ProvidersTest do
     assert resolved.status.code == :missing_api_key
   end
 
+  test "does not invent the internal provider when internal fallback is disabled" do
+    resolved = Providers.resolved_provider(allow_internal_fallback: false, provider: nil)
+
+    assert resolved.id == nil
+    refute resolved.ready?
+    assert resolved.status.code == :no_provider_selected
+  end
+
   test "keeps openai selected when explicit credentials are provided" do
     resolved =
       Providers.resolved_provider(
