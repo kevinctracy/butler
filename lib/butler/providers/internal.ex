@@ -1,0 +1,124 @@
+defmodule Butler.Providers.Internal do
+  @behaviour Butler.Providers.Provider
+
+  alias Butler.Tools
+
+  @impl true
+  def display_name, do: "Internal"
+
+  @impl true
+  def capabilities do
+    %{tools: true, streaming: true, reasoning: true}
+  end
+
+  @impl true
+  def chat(messages, context) do
+    latest_user_message = latest_user_message(messages)
+    tools = Tools.catalog(context[:tools] || [])
+    matching_tools = rank_tools(latest_user_message, tools)
+    write_intent? = write_intent?(latest_user_message)
+
+    {:ok,
+     %{
+       content: build_response(matching_tools, write_intent?),
+       suggested_tools: Enum.map(matching_tools, & &1.name),
+       mode: :simulated
+     }}
+  end
+
+  defp latest_user_message(messages) do
+    messages
+    |> Enum.reverse()
+    |> Enum.find_value(fn
+      %{role: role, content: content} when role in [:user, "user"] -> content
+      _message -> nil
+    end)
+    |> to_string()
+  end
+
+  defp build_response([], true) do
+    """
+    I am using Butler's internal planning provider, so this is a local orchestration draft rather than a live model response.
+
+    This looks like a write-capable workflow, but no matching host tools were provided for it yet. Add tool definitions for the actions you want Butler to plan, and keep execution and authorization in the host application.
+    """
+  end
+
+  defp build_response([], false) do
+    """
+    I am using Butler's internal planning provider, so this is a local orchestration draft rather than a live model response.
+
+    No matching host tools were provided for this request. Pass a tool catalog from the host app if you want Butler to suggest which operations it should use.
+    """
+  end
+
+  defp build_response(matching_tools, true) do
+    tool_list = Enum.map_join(matching_tools, ", ", &"`#{&1.name}`")
+
+    """
+    I am using Butler's internal planning provider, so this is a local orchestration draft rather than a live model response.
+
+    The most relevant host tools for this request look like #{tool_list}. This appears to be a write-capable workflow, so the host application should confirm scope and permissions before executing anything.
+    """
+  end
+
+  defp build_response(matching_tools, false) do
+    tool_list = Enum.map_join(matching_tools, ", ", &"`#{&1.name}`")
+
+    """
+    I am using Butler's internal planning provider, so this is a local orchestration draft rather than a live model response.
+
+    The most relevant host tools for this request look like #{tool_list}. This appears to be a read-oriented or advisory workflow, so Butler can use those tool definitions to plan the next step once the host app wires execution.
+    """
+  end
+
+  defp rank_tools(message, tools) do
+    tokens = message_tokens(message)
+
+    tools
+    |> Enum.map(fn tool -> {tool, tool_score(tool, tokens, message)} end)
+    |> Enum.filter(fn {_tool, score} -> score > 0 end)
+    |> Enum.sort_by(fn {_tool, score} -> -score end)
+    |> Enum.map(&elem(&1, 0))
+    |> Enum.take(3)
+  end
+
+  defp message_tokens(message) do
+    message
+    |> String.downcase()
+    |> String.replace(~r/[^a-z0-9_]+/u, " ")
+    |> String.split()
+    |> Enum.filter(&(String.length(&1) > 2))
+    |> MapSet.new()
+  end
+
+  defp tool_score(tool, tokens, message) do
+    haystack =
+      [tool.name, tool.description, tool.scope && Atom.to_string(tool.scope)]
+      |> Enum.reject(&is_nil/1)
+      |> Enum.join(" ")
+      |> String.downcase()
+
+    token_hits = Enum.count(tokens, &String.contains?(haystack, &1))
+
+    exact_name_hit =
+      if String.contains?(String.downcase(message), humanize_name(tool.name)), do: 2, else: 0
+
+    token_hits + exact_name_hit
+  end
+
+  defp humanize_name(name) do
+    name
+    |> to_string()
+    |> String.replace("_", " ")
+  end
+
+  defp write_intent?(message) do
+    lowered = String.downcase(message)
+
+    Enum.any?(
+      ["create", "update", "delete", "remove", "assign", "publish", "start", "generate"],
+      &String.contains?(lowered, &1)
+    )
+  end
+end

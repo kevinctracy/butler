@@ -1,0 +1,70 @@
+defmodule Butler.ProvidersTest do
+  use ExUnit.Case, async: true
+
+  alias Butler.Providers
+  alias Butler.Providers.Internal
+  alias Butler.Providers.OpenAICompatible
+
+  test "current provider defaults to internal runtime" do
+    assert Providers.current_provider() == :internal
+    assert Providers.current_model() == "butler-internal-v1"
+    assert Providers.fetch_adapter!(:internal) == Internal
+  end
+
+  test "available providers expose adapter metadata" do
+    providers = Providers.available_providers()
+
+    assert Enum.any?(providers, &(&1.id == :openai and &1.name == "OpenAI"))
+    assert Enum.any?(providers, &(&1.id == :openrouter and &1.name == "OpenRouter"))
+    assert Enum.any?(providers, &(&1.id == :xai and &1.capabilities.reasoning))
+
+    assert Enum.any?(
+             providers,
+             &(&1.id == :internal and &1.capabilities.reasoning and &1.active?)
+           )
+  end
+
+  test "falls back to internal when openai is selected without an api key" do
+    resolved = Providers.resolved_provider(provider: :openai)
+
+    assert resolved.id == :internal
+    assert resolved.warning =~ "OpenAI is not ready yet"
+  end
+
+  test "keeps openai selected when explicit credentials are provided" do
+    resolved =
+      Providers.resolved_provider(
+        provider: :openai,
+        model: "gpt-5.4-mini",
+        provider_options: [api_key: "test-key"]
+      )
+
+    assert resolved.id == :openai
+    assert resolved.ready?
+    assert resolved.model == "gpt-5.4-mini"
+  end
+
+  test "accepts custom provider definitions with nested provider options" do
+    resolved =
+      Providers.resolved_provider(
+        provider: :schoolgpu,
+        providers: [
+          schoolgpu: [
+            name: "School GPU",
+            adapter: OpenAICompatible,
+            api_base: "http://localhost:8080/v1",
+            default_model: "meta-llama/3.1-8b-instruct",
+            api_key_env: "SCHOOLGPU_API_KEY"
+          ]
+        ],
+        provider_options: [schoolgpu: [api_key: "local-key"]]
+      )
+
+    assert resolved.id == :schoolgpu
+    assert resolved.name == "School GPU"
+    assert resolved.model == "meta-llama/3.1-8b-instruct"
+    assert resolved.api_base == "http://localhost:8080/v1"
+    assert resolved.ready?
+    assert resolved.adapter == OpenAICompatible
+  end
+end

@@ -1,0 +1,170 @@
+defmodule Butler.Config do
+  @moduledoc false
+
+  @default_provider :internal
+
+  def from_opts(opts) when is_list(opts) do
+    app_config = Application.get_env(:butler, Butler, [])
+
+    %{
+      preferred_provider:
+        opts[:provider] ||
+          app_config[:provider] ||
+          System.get_env("BUTLER_PROVIDER") ||
+          @default_provider,
+      fallback_providers:
+        opts[:fallback_providers] ||
+          app_config[:fallback_providers] ||
+          parse_fallback_providers(System.get_env("BUTLER_FALLBACK_PROVIDERS")),
+      model_override: opts[:model] || app_config[:model] || System.get_env("BUTLER_MODEL"),
+      api_base_override:
+        opts[:api_base] || app_config[:api_base] || System.get_env("BUTLER_API_BASE"),
+      provider_options:
+        Keyword.merge(
+          Keyword.get(app_config, :provider_options, []),
+          Keyword.get(opts, :provider_options, [])
+        ),
+      providers:
+        app_config
+        |> Keyword.get(:providers, [])
+        |> merge_provider_overrides(Keyword.get(opts, :providers, [])),
+      app_config: app_config
+    }
+  end
+
+  def provider_settings(config, provider_definition, opts \\ []) do
+    provider = provider_definition.id
+    active? = Keyword.get(opts, :active?, provider == opts[:preferred_provider])
+    provider_options = provider_options(config.provider_options, provider)
+
+    %{
+      provider: provider,
+      model:
+        resolved_model(
+          provider_definition,
+          provider_options,
+          config.model_override,
+          active?
+        ),
+      api_base:
+        resolved_api_base(
+          provider_definition,
+          provider_options,
+          config.api_base_override,
+          active?
+        ),
+      api_key: resolved_api_key(provider_definition, provider_options, config.app_config),
+      headers: resolved_headers(provider_definition, provider_options),
+      request_options: resolved_request_options(provider_definition, provider_options),
+      options: provider_options
+    }
+  end
+
+  def provider_options(all_options, provider) when is_list(all_options) and is_atom(provider) do
+    direct_options =
+      if Keyword.keyword?(all_options) do
+        Keyword.take(all_options, [:api_key, :api_base, :model, :headers, :request_options])
+      else
+        []
+      end
+
+    nested_options =
+      case Keyword.get(all_options, provider) do
+        options when is_list(options) -> options
+        options when is_map(options) -> Enum.into(options, [])
+        _other -> []
+      end
+
+    Keyword.merge(direct_options, nested_options)
+  end
+
+  def provider_options(_all_options, _provider), do: []
+
+  defp resolved_model(provider_definition, provider_options, override, true) do
+    override || provider_options[:model] || provider_definition.default_model
+  end
+
+  defp resolved_model(provider_definition, provider_options, _override, false) do
+    provider_options[:model] || provider_definition.default_model
+  end
+
+  defp resolved_api_base(provider_definition, provider_options, override, true) do
+    override || provider_options[:api_base] || provider_definition.api_base
+  end
+
+  defp resolved_api_base(provider_definition, provider_options, _override, false) do
+    provider_options[:api_base] || provider_definition.api_base
+  end
+
+  defp resolved_api_key(provider_definition, provider_options, app_config) do
+    provider_options[:api_key] ||
+      provider_definition.api_key ||
+      legacy_api_key(provider_definition.id, app_config) ||
+      env_api_key(provider_definition)
+  end
+
+  defp resolved_headers(provider_definition, provider_options) do
+    Keyword.merge(provider_definition.headers || [], provider_options[:headers] || [])
+  end
+
+  defp resolved_request_options(provider_definition, provider_options) do
+    definition_options = provider_definition.request_options || []
+    override_options = provider_options[:request_options] || []
+
+    Keyword.merge(definition_options, override_options)
+  end
+
+  defp legacy_api_key(:openai, app_config) do
+    app_config[:api_key] || app_config[:openai_api_key]
+  end
+
+  defp legacy_api_key(_provider, _app_config), do: nil
+
+  defp env_api_key(%{api_key_env: nil}), do: nil
+  defp env_api_key(%{api_key_env: env_name}), do: System.get_env(env_name)
+
+  defp merge_provider_overrides(base, overrides) do
+    base
+    |> normalize_provider_config()
+    |> Map.merge(normalize_provider_config(overrides), fn _provider, current, override ->
+      Keyword.merge(current, override)
+    end)
+  end
+
+  defp normalize_provider_config(config) when is_map(config),
+    do: normalize_provider_config(Enum.into(config, []))
+
+  defp normalize_provider_config(config) when is_list(config) do
+    Enum.reduce(config, %{}, fn
+      {provider, options}, acc when is_list(options) or is_map(options) ->
+        Map.put(acc, normalize_provider_id(provider), Enum.into(options, []))
+
+      {provider, adapter}, acc when is_atom(adapter) ->
+        Map.put(acc, normalize_provider_id(provider), adapter: adapter)
+
+      _entry, acc ->
+        acc
+    end)
+  end
+
+  defp normalize_provider_config(_config), do: %{}
+
+  defp normalize_provider_id(provider) when is_atom(provider), do: provider
+
+  defp normalize_provider_id(provider) when is_binary(provider) do
+    provider
+    |> String.trim()
+    |> String.downcase()
+    |> String.replace(~r/[^a-z0-9]+/u, "_")
+    |> String.to_atom()
+  end
+
+  defp parse_fallback_providers(nil), do: []
+  defp parse_fallback_providers(""), do: []
+
+  defp parse_fallback_providers(value) when is_binary(value) do
+    value
+    |> String.split(",", trim: true)
+    |> Enum.map(&normalize_provider_id/1)
+  end
+end
