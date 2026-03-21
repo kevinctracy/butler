@@ -1,4 +1,11 @@
 defmodule Butler.Providers.XAI do
+  @moduledoc """
+  Placeholder xAI-specific adapter.
+
+  The built-in `:xai` provider currently uses `Butler.Providers.OpenAICompatible`.
+  This module is not wired into the default provider registry yet.
+  """
+
   @behaviour Butler.Providers.Provider
 
   @impl true

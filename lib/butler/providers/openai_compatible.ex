@@ -1,4 +1,11 @@
 defmodule Butler.Providers.OpenAICompatible do
+  @moduledoc """
+  Generic Chat Completions adapter for OpenAI-compatible providers.
+
+  Butler uses this for vendors that expose an OpenAI-style `/chat/completions`
+  interface, including custom providers registered through config.
+  """
+
   @behaviour Butler.Providers.Provider
 
   @impl true

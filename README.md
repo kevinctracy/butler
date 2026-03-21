@@ -49,7 +49,7 @@ mix deps.get
 mix test
 ```
 
-Freeform tool-chat example:
+Planning-only example:
 
 ```elixir
 tools = [
@@ -72,6 +72,40 @@ messages = [
 Butler.chat(messages,
   provider: :internal,
   tools: tools,
+  instructions: "You are the Tournamentastic operations assistant.",
+  context: %{user_id: 42, organization_id: 7}
+)
+```
+
+That call gives Butler a tool catalog and returns the next suggested tool call or
+assistant response. It does not execute host workflows unless you provide an
+`execute_tool` callback.
+
+Runnable tool-loop example:
+
+```elixir
+tools = [
+  Butler.Tools.WebSearch,
+  %{
+    name: :create_tournament,
+    description: "Create a tournament for an organization the current user manages",
+    scope: :write
+  }
+]
+
+execute_tool = fn
+  "web_search", params, _exec_context ->
+    Butler.Tools.WebSearch.execute(params, %{})
+
+  "create_tournament", params, exec_context ->
+    MyApp.Tournaments.create_from_butler(params, exec_context.context)
+end
+
+Butler.chat(
+  [%{role: :user, content: "Look up the latest robotics invitational dates and create a draft tournament"}],
+  provider: :openai,
+  tools: tools,
+  execute_tool: execute_tool,
   instructions: "You are the Tournamentastic operations assistant.",
   context: %{user_id: 42, organization_id: 7}
 )
@@ -114,6 +148,9 @@ tools = [
   MyApp.Butler.Tools.ListProjects
 ]
 ```
+
+Adding a tool module to `tools:` only advertises that tool to the model. The host
+application still decides whether and how to execute it through `execute_tool`.
 
 ## Configuration
 
@@ -239,6 +276,19 @@ export BUTLER_WEB_SEARCH_MAX_RESULTS=5
 Once configured, Butler-powered chatbots can use `web_search` for current events,
 external facts, and grounded lookups without each host app having to rebuild the
 same tool from scratch.
+
+The host application must still dispatch the tool call. A minimal pattern looks
+like this:
+
+```elixir
+execute_tool = fn
+  "web_search", params, _exec_context ->
+    Butler.Tools.WebSearch.execute(params, %{})
+
+  tool_name, params, exec_context ->
+    MyApp.Butler.Executor.execute(tool_name, params, exec_context)
+end
+```
 
 ## Recommended Host Pattern
 

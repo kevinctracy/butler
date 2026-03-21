@@ -1,4 +1,12 @@
 defmodule Butler.Providers.Internal do
+  @moduledoc """
+  Local planning adapter used when Butler is running without a live model provider.
+
+  This adapter ranks the supplied host tools against the latest user message and
+  returns a simulated next-step suggestion. It is useful for local development and
+  as a safe fallback when a configured provider is unavailable.
+  """
+
   @behaviour Butler.Providers.Provider
 
   alias Butler.Tools

@@ -1,4 +1,10 @@
 defmodule Butler.Providers.Anthropic do
+  @moduledoc """
+  Placeholder Anthropic adapter.
+
+  This module defines the provider behaviour contract but is not implemented yet.
+  """
+
   @behaviour Butler.Providers.Provider
 
   @impl true

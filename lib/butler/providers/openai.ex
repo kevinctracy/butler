@@ -1,4 +1,11 @@
 defmodule Butler.Providers.OpenAI do
+  @moduledoc """
+  OpenAI Responses API adapter for Butler.
+
+  This adapter sends normalized Butler messages to `/responses` and returns the
+  extracted text output plus usage metadata.
+  """
+
   @behaviour Butler.Providers.Provider
 
   @impl true
