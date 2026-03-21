@@ -163,7 +163,7 @@ defmodule Butler.Providers do
         registry
       )
 
-    if summary.ready? or preferred_id == :internal do
+    if summary.ready? or preferred_id == :internal or not config.allow_internal_fallback do
       summary
     else
       fallback =
@@ -185,7 +185,7 @@ defmodule Butler.Providers do
     summary =
       provider_summary(provider_definition!(provider_id, registry), provider_id, config, registry)
 
-    if summary.ready? or summary.id == :internal do
+    if summary.ready? or summary.id == :internal or not config.allow_internal_fallback do
       summary
     else
       fallback =

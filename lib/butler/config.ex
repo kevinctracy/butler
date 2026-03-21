@@ -24,6 +24,11 @@ defmodule Butler.Config do
 
     %{
       preferred_provider: preferred_provider,
+      allow_internal_fallback:
+        parse_boolean(
+          bool_override(opts, app_config),
+          true
+        ),
       fallback_providers:
         opts[:fallback_providers] ||
           app_config[:fallback_providers] ||
@@ -91,6 +96,19 @@ defmodule Butler.Config do
 
   def provider_options(_all_options, _provider), do: []
 
+  defp bool_override(opts, app_config) do
+    cond do
+      Keyword.has_key?(opts, :allow_internal_fallback) ->
+        opts[:allow_internal_fallback]
+
+      Keyword.has_key?(app_config, :allow_internal_fallback) ->
+        app_config[:allow_internal_fallback]
+
+      true ->
+        present(System.get_env("BUTLER_ALLOW_INTERNAL_FALLBACK"))
+    end
+  end
+
   defp present(value) when value in [nil, ""], do: nil
 
   defp present(value) when is_binary(value) do
@@ -101,6 +119,23 @@ defmodule Butler.Config do
   end
 
   defp present(value), do: value
+
+  defp parse_boolean(nil, default), do: default
+  defp parse_boolean(value, _default) when value in [true, false], do: value
+
+  defp parse_boolean(value, default) when is_binary(value) do
+    case String.downcase(String.trim(value)) do
+      "true" -> true
+      "1" -> true
+      "yes" -> true
+      "false" -> false
+      "0" -> false
+      "no" -> false
+      _other -> default
+    end
+  end
+
+  defp parse_boolean(_value, default), do: default
 
   defp resolved_model(provider_definition, provider_options, override, true) do
     override || provider_options[:model] || provider_definition.default_model

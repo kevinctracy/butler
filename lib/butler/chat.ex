@@ -39,6 +39,8 @@ defmodule Butler.Chat do
   end
 
   def format_error(:missing_api_key), do: "The selected provider is missing its API key."
+  def format_error(:missing_model), do: "The selected provider is missing its model."
+  def format_error(:missing_api_base), do: "The selected provider is missing its API base."
   def format_error(:not_implemented), do: "The selected provider adapter is not implemented yet."
   def format_error(reason) when is_binary(reason), do: reason
   def format_error(reason), do: "Reason: #{inspect(reason)}."
@@ -135,6 +137,27 @@ defmodule Butler.Chat do
   end
 
   defp attempt_provider_chain(messages, [resolution | rest], base_context, opts, warnings) do
+    if resolution.ready? do
+      attempt_ready_provider(messages, resolution, rest, base_context, opts, warnings)
+    else
+      next_warnings = [
+        "#{resolution.name} is not ready (#{resolution.status.message})." <>
+          if(rest != [], do: " Trying the next provider.", else: "")
+        | warnings
+      ]
+
+      case rest do
+        [] -> {:error, resolution.status.message, Enum.reverse(next_warnings)}
+        _rest -> attempt_provider_chain(messages, rest, base_context, opts, next_warnings)
+      end
+    end
+  end
+
+  defp attempt_provider_chain(_messages, [], _base_context, _opts, warnings) do
+    {:error, :no_provider_available, Enum.reverse(warnings)}
+  end
+
+  defp attempt_ready_provider(messages, resolution, rest, base_context, opts, warnings) do
     provider_settings =
       Providers.provider_settings(resolution.id, Keyword.put(opts, :provider, resolution.id))
 
@@ -156,10 +179,6 @@ defmodule Butler.Chat do
           false -> {:error, reason, Enum.reverse(next_warnings)}
         end
     end
-  end
-
-  defp attempt_provider_chain(_messages, [], _base_context, _opts, warnings) do
-    {:error, :no_provider_available, Enum.reverse(warnings)}
   end
 
   defp maybe_add_warning(warnings, resolution, reason) do

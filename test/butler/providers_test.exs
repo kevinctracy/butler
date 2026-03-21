@@ -31,6 +31,18 @@ defmodule Butler.ProvidersTest do
     assert resolved.warning =~ "OpenAI is not ready yet"
   end
 
+  test "can disable automatic internal fallback for unready providers" do
+    resolved =
+      Providers.resolved_provider(
+        provider: :openai,
+        allow_internal_fallback: false
+      )
+
+    assert resolved.id == :openai
+    refute resolved.ready?
+    assert resolved.status.code == :missing_api_key
+  end
+
   test "keeps openai selected when explicit credentials are provided" do
     resolved =
       Providers.resolved_provider(
