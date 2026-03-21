@@ -16,6 +16,19 @@ defmodule Butler.ChatTest do
     end
   end
 
+  defmodule ListOrganizationsTool do
+    @behaviour Butler.Tool
+
+    @impl true
+    def definition do
+      %{
+        name: :list_organizations,
+        description: "List the organizations the current user can manage",
+        scope: :read
+      }
+    end
+  end
+
   defmodule TimeoutProvider do
     @behaviour Butler.Providers.Provider
 
@@ -56,6 +69,58 @@ defmodule Butler.ChatTest do
     @impl true
     def chat(_messages, context) do
       {:ok, %{content: context.instructions, suggested_tools: []}}
+    end
+  end
+
+  defmodule MultiStepProvider do
+    @behaviour Butler.Providers.Provider
+
+    @impl true
+    def display_name, do: "Multi Step"
+
+    @impl true
+    def capabilities, do: %{tools: true, streaming: false, reasoning: true}
+
+    @impl true
+    def chat(messages, _context) do
+      tool_messages = Enum.filter(messages, &(&1[:role] == :tool))
+
+      response =
+        case tool_messages do
+          [] ->
+            %{
+              "assistant_message" => "Checking which organizations are available first.",
+              "tool_calls" => [%{"name" => "list_organizations", "arguments" => %{}}],
+              "done" => false
+            }
+
+          [%{name: "list_organizations"}] ->
+            %{
+              "assistant_message" =>
+                "Now creating the tournament under the resolved organization.",
+              "tool_calls" => [
+                %{
+                  "name" => "create_tournament",
+                  "arguments" => %{
+                    "organization_id" => 42,
+                    "name" => "World Cup Groups",
+                    "format_type" => "pools_to_bracket"
+                  }
+                }
+              ],
+              "done" => false
+            }
+
+          _tool_messages ->
+            %{
+              "assistant_message" =>
+                "Created the tournament and stopped after the required steps.",
+              "tool_calls" => [],
+              "done" => true
+            }
+        end
+
+      {:ok, %{content: Jason.encode!(response)}}
     end
   end
 
@@ -142,5 +207,51 @@ defmodule Butler.ChatTest do
     assert response.content =~ "Available host tools:"
     assert response.content =~ "create_tournament"
     assert response.content =~ "Create a tournament for an organization the current user manages"
+  end
+
+  test "runs a multi-step tool loop through the host executor" do
+    tools = [ListOrganizationsTool, CreateTournamentTool]
+
+    execute_tool = fn
+      "list_organizations", %{}, _context ->
+        {:ok,
+         %{
+           organizations: [%{id: 42, name: "Nightfall Esports"}],
+           content: "Found Nightfall Esports"
+         }}
+
+      "create_tournament", %{"organization_id" => 42, "name" => "World Cup Groups"}, _context ->
+        {:ok, %{tournament_id: 99, content: "Tournament created"}}
+
+      "create_tournament",
+      %{
+        "organization_id" => 42,
+        "name" => "World Cup Groups",
+        "format_type" => "pools_to_bracket"
+      },
+      _context ->
+        {:ok, %{tournament_id: 99, content: "Tournament created"}}
+    end
+
+    assert {:ok, response} =
+             Chat.chat(
+               [%{role: :user, content: "Create the world cup groups under Nightfall"}],
+               provider: :multi_step,
+               tools: tools,
+               execute_tool: execute_tool,
+               providers: [
+                 multi_step: [
+                   name: "Multi Step",
+                   adapter: MultiStepProvider,
+                   requires_api_key: false,
+                   requires_model: false
+                 ]
+               ]
+             )
+
+    assert response.content =~ "Created the tournament"
+    assert length(response.steps) == 2
+    assert Enum.map(response.steps, & &1.tool) == ["list_organizations", "create_tournament"]
+    assert Enum.at(response.steps, 1).result["tournament_id"] == 99
   end
 end

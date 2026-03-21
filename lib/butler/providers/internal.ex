@@ -22,6 +22,7 @@ defmodule Butler.Providers.Internal do
      %{
        content: build_response(matching_tools, write_intent?),
        suggested_tools: Enum.map(matching_tools, & &1.name),
+       tool_calls: build_tool_calls(matching_tools, latest_user_message),
        mode: :simulated
      }}
   end
@@ -120,5 +121,16 @@ defmodule Butler.Providers.Internal do
       ["create", "update", "delete", "remove", "assign", "publish", "start", "generate"],
       &String.contains?(lowered, &1)
     )
+  end
+
+  defp build_tool_calls([], _message), do: []
+
+  defp build_tool_calls([tool | _rest], message) do
+    [
+      %{
+        name: tool.name,
+        arguments: %{"prompt" => message}
+      }
+    ]
   end
 end

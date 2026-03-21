@@ -92,10 +92,26 @@ defmodule Butler.Providers.OpenAICompatible do
   end
 
   defp serialize_message(message) do
-    %{
-      role: message[:role] |> to_string(),
-      content: message[:content] || ""
-    }
+    case message[:role] do
+      role when role in [:tool, "tool"] ->
+        %{
+          role: "system",
+          content: render_tool_message(message)
+        }
+
+      role ->
+        %{
+          role: role |> to_string(),
+          content: message[:content] || ""
+        }
+    end
+  end
+
+  defp render_tool_message(message) do
+    """
+    Tool result for #{message[:name] || "unknown_tool"}:
+    #{message[:content] || ""}
+    """
   end
 
   defp authorization_headers(settings) do

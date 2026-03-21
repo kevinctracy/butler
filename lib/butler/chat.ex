@@ -25,10 +25,13 @@ defmodule Butler.Chat do
     messages = normalize_messages(messages)
     base_context = base_context(tool_catalog, opts)
     provider_chain = provider_chain(opts)
+    state = %{messages: messages, steps: [], warnings: []}
+    executor = Keyword.get(opts, :execute_tool)
+    max_steps = Keyword.get(opts, :max_steps, 6)
 
-    case attempt_provider_chain(messages, provider_chain, base_context, opts, []) do
-      {:ok, response, resolution, warnings} ->
-        {:ok, normalize_response(response, resolution, warnings)}
+    case run_agent_loop(state, provider_chain, base_context, opts, executor, max_steps) do
+      {:ok, response} ->
+        {:ok, response}
 
       {:error, reason, _warnings} ->
         {:error, reason}
@@ -64,7 +67,8 @@ defmodule Butler.Chat do
     instructions =
       [
         Keyword.get(opts, :instructions, @default_instructions),
-        render_tool_guide(tool_catalog)
+        render_tool_guide(tool_catalog),
+        render_agent_contract()
       ]
       |> Enum.reject(&blank?/1)
       |> Enum.join("\n\n")
@@ -76,6 +80,58 @@ defmodule Butler.Chat do
       instructions: instructions,
       surface: Keyword.get(opts, :surface)
     })
+  end
+
+  defp run_agent_loop(state, provider_chain, base_context, opts, executor, max_steps) do
+    case attempt_provider_chain(state.messages, provider_chain, base_context, opts, []) do
+      {:ok, response, resolution, warnings} ->
+        normalized = normalize_response(response, resolution, warnings)
+        decision = parse_agent_decision(normalized)
+        warning_stack = stack_warnings(state.warnings, normalized.warning)
+        response_with_state = finalize_response(decision, normalized, state.steps, warning_stack)
+
+        cond do
+          decision.tool_calls == [] ->
+            {:ok, response_with_state}
+
+          is_nil(executor) ->
+            {:ok, response_with_state}
+
+          length(state.steps) >= max_steps ->
+            {:ok,
+             put_warning(
+               response_with_state,
+               stack_warnings(warning_stack, "Butler stopped after reaching the max step limit.")
+             )}
+
+          true ->
+            case execute_tool_calls(state, decision, executor, base_context, max_steps) do
+              {:ok, next_state} ->
+                run_agent_loop(
+                  %{next_state | warnings: warning_stack},
+                  provider_chain,
+                  base_context,
+                  opts,
+                  executor,
+                  max_steps
+                )
+
+              {:error, reason, failed_state} ->
+                {:ok,
+                 response_with_state
+                 |> Map.put(:steps, failed_state.steps)
+                 |> put_warning(
+                   stack_warnings(
+                     warning_stack,
+                     "Tool execution failed: #{format_error(reason)}"
+                   )
+                 )}
+            end
+        end
+
+      {:error, reason, warnings} ->
+        {:error, reason, warnings}
+    end
   end
 
   defp attempt_provider_chain(messages, [resolution | rest], base_context, opts, warnings) do
@@ -136,8 +192,11 @@ defmodule Butler.Chat do
     Enum.map(messages, fn message ->
       %{
         role: normalize_role(message[:role] || message["role"]),
-        content: message[:content] || message["content"] || ""
+        content: message[:content] || message["content"] || "",
+        name: message[:name] || message["name"]
       }
+      |> Enum.reject(fn {_key, value} -> is_nil(value) end)
+      |> Map.new()
     end)
   end
 
@@ -171,6 +230,7 @@ defmodule Butler.Chat do
       provider_name: resolution.name,
       model: resolution.model,
       suggested_tools: response[:suggested_tools] || response["suggested_tools"] || [],
+      tool_calls: response[:tool_calls] || response["tool_calls"] || [],
       warning: combined_warning,
       usage: response[:usage] || response["usage"]
     }
@@ -196,6 +256,242 @@ defmodule Butler.Chat do
     Use only these tool names when suggesting host actions. If a write-capable tool applies, prefer drafting the exact action the host should take.
     """
   end
+
+  defp render_agent_contract do
+    """
+    When you need host tools, respond with JSON only using this shape:
+    {
+      "assistant_message": "brief progress or final summary",
+      "tool_calls": [
+        {"name": "tool_name", "arguments": {"key": "value"}}
+      ],
+      "done": false
+    }
+
+    Rules:
+    - Use only tool names from the available host tool catalog.
+    - When a workflow needs multiple steps, call the next necessary tool after reading prior tool results.
+    - When the task is complete, return `"tool_calls": []` and `"done": true`.
+    - If no tool is needed, return `"tool_calls": []` and `"done": true`.
+    """
+  end
+
+  defp parse_agent_decision(response) do
+    tool_calls = normalize_tool_calls(response.tool_calls)
+
+    cond do
+      tool_calls != [] ->
+        %{
+          assistant_message: response.content,
+          tool_calls: tool_calls,
+          done: false
+        }
+
+      true ->
+        case parse_json_envelope(response.content) do
+          {:ok, envelope} ->
+            %{
+              assistant_message:
+                envelope["assistant_message"] || envelope["message"] || envelope["content"] || "",
+              tool_calls: normalize_tool_calls(envelope["tool_calls"] || []),
+              done: envelope["done"] == true
+            }
+
+          :error ->
+            %{assistant_message: response.content, tool_calls: [], done: true}
+        end
+    end
+  end
+
+  defp execute_tool_calls(state, decision, executor, base_context, max_steps) do
+    starting_messages = append_assistant_message(state.messages, decision.assistant_message)
+
+    Enum.reduce_while(
+      decision.tool_calls,
+      {:ok, %{state | messages: starting_messages}},
+      fn tool_call, {:ok, loop_state} ->
+        if length(loop_state.steps) >= max_steps do
+          {:halt, {:ok, loop_state}}
+        else
+          exec_context = %{
+            messages: loop_state.messages,
+            step_index: length(loop_state.steps) + 1,
+            tools: base_context.tools,
+            surface: base_context.surface,
+            context: base_context
+          }
+
+          case executor.(tool_call.name, tool_call.arguments, exec_context) do
+            {:ok, result} ->
+              step = %{
+                tool: tool_call.name,
+                arguments: tool_call.arguments,
+                status: :ok,
+                result: sanitize_json_value(result)
+              }
+
+              next_state = %{
+                loop_state
+                | steps: loop_state.steps ++ [step],
+                  messages:
+                    loop_state.messages ++
+                      [
+                        %{
+                          role: :tool,
+                          name: tool_call.name,
+                          content: encode_tool_message(:ok, tool_call.name, result)
+                        }
+                      ]
+              }
+
+              {:cont, {:ok, next_state}}
+
+            {:error, reason} ->
+              step = %{
+                tool: tool_call.name,
+                arguments: tool_call.arguments,
+                status: :error,
+                error: sanitize_json_value(reason)
+              }
+
+              failed_state = %{
+                loop_state
+                | steps: loop_state.steps ++ [step],
+                  messages:
+                    loop_state.messages ++
+                      [
+                        %{
+                          role: :tool,
+                          name: tool_call.name,
+                          content: encode_tool_message(:error, tool_call.name, reason)
+                        }
+                      ]
+              }
+
+              {:halt, {:error, reason, failed_state}}
+          end
+        end
+      end
+    )
+  end
+
+  defp append_assistant_message(messages, message) when message in [nil, ""], do: messages
+
+  defp append_assistant_message(messages, message) do
+    messages ++ [%{role: :assistant, content: message}]
+  end
+
+  defp finalize_response(decision, response, steps, warnings) do
+    response
+    |> Map.put(:content, decision.assistant_message || response.content)
+    |> Map.put(:tool_calls, decision.tool_calls)
+    |> Map.put(:steps, steps)
+    |> put_warning(warnings)
+  end
+
+  defp put_warning(response, warnings) when is_list(warnings) do
+    response
+    |> Map.put(:warning, warnings |> Enum.uniq() |> Enum.join(" ") |> blank_to_nil())
+  end
+
+  defp put_warning(response, warning), do: Map.put(response, :warning, warning)
+
+  defp stack_warnings(existing, nil), do: existing
+  defp stack_warnings(existing, ""), do: existing
+  defp stack_warnings(existing, warning) when is_list(existing), do: existing ++ [warning]
+  defp stack_warnings(existing, warning), do: List.wrap(existing) ++ [warning]
+
+  defp normalize_tool_calls(tool_calls) when is_list(tool_calls) do
+    Enum.map(tool_calls, fn tool_call ->
+      %{
+        name: tool_call[:name] || tool_call["name"] || tool_call[:tool] || tool_call["tool"],
+        arguments:
+          normalize_arguments(
+            tool_call[:arguments] || tool_call["arguments"] || tool_call[:input] ||
+              tool_call["input"]
+          )
+      }
+      |> Enum.reject(fn {_key, value} -> is_nil(value) end)
+      |> Map.new()
+    end)
+    |> Enum.filter(&(&1[:name] || &1["name"]))
+  end
+
+  defp normalize_tool_calls(_tool_calls), do: []
+
+  defp normalize_arguments(arguments) when is_map(arguments), do: Map.new(arguments)
+
+  defp normalize_arguments(arguments) when is_binary(arguments) do
+    case Jason.decode(arguments) do
+      {:ok, %{} = decoded} -> decoded
+      _error -> %{"value" => arguments}
+    end
+  end
+
+  defp normalize_arguments(nil), do: %{}
+  defp normalize_arguments(arguments), do: %{"value" => arguments}
+
+  defp parse_json_envelope(content) when is_binary(content) do
+    candidates =
+      [content, extract_fenced_json(content)]
+      |> Enum.reject(&blank?/1)
+
+    Enum.find_value(candidates, :error, fn candidate ->
+      case Jason.decode(candidate) do
+        {:ok, %{} = envelope} -> {:ok, envelope}
+        _error -> nil
+      end
+    end)
+  end
+
+  defp parse_json_envelope(_content), do: :error
+
+  defp extract_fenced_json(content) do
+    case Regex.run(~r/```(?:json)?\s*(\{.*\})\s*```/s, content, capture: :all_but_first) do
+      [json] -> json
+      _match -> nil
+    end
+  end
+
+  defp encode_tool_message(status, tool_name, payload) do
+    Jason.encode!(%{
+      status: status,
+      tool: tool_name,
+      payload: sanitize_json_value(payload)
+    })
+  end
+
+  defp sanitize_json_value(value) when is_map(value) do
+    value
+    |> Enum.map(fn
+      {key, nested} when is_atom(key) -> {Atom.to_string(key), sanitize_json_value(nested)}
+      {key, nested} -> {key, sanitize_json_value(nested)}
+    end)
+    |> Map.new()
+  end
+
+  defp sanitize_json_value(value) when is_list(value), do: Enum.map(value, &sanitize_json_value/1)
+
+  defp sanitize_json_value(value) when is_tuple(value),
+    do: value |> Tuple.to_list() |> sanitize_json_value()
+
+  defp sanitize_json_value(value) when is_atom(value), do: Atom.to_string(value)
+  defp sanitize_json_value(value) when is_binary(value), do: value
+  defp sanitize_json_value(value) when is_number(value), do: value
+  defp sanitize_json_value(value) when is_boolean(value), do: value
+  defp sanitize_json_value(nil), do: nil
+
+  defp sanitize_json_value(%_struct{} = struct) do
+    struct
+    |> Map.from_struct()
+    |> sanitize_json_value()
+  end
+
+  defp sanitize_json_value(value), do: inspect(value)
+
+  defp blank_to_nil(nil), do: nil
+  defp blank_to_nil(""), do: nil
+  defp blank_to_nil(value), do: value
 
   defp blank?(value), do: value in [nil, ""]
 end

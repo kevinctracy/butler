@@ -51,10 +51,26 @@ defmodule Butler.Providers.OpenAI do
   end
 
   defp serialize_message(message) do
-    %{
-      role: message[:role] |> to_string(),
-      content: message[:content] || ""
-    }
+    case message[:role] do
+      role when role in [:tool, "tool"] ->
+        %{
+          role: "system",
+          content: render_tool_message(message)
+        }
+
+      role ->
+        %{
+          role: role |> to_string(),
+          content: message[:content] || ""
+        }
+    end
+  end
+
+  defp render_tool_message(message) do
+    """
+    Tool result for #{message[:name] || "unknown_tool"}:
+    #{message[:content] || ""}
+    """
   end
 
   defp extract_output_text(%{"output_text" => text}) when is_binary(text) and text != "", do: text
