@@ -590,6 +590,7 @@ defmodule Butler.Chat do
     |> Map.put(:content, decision.assistant_message || response.content)
     |> Map.put(:raw_content, response.raw_content)
     |> Map.put(:tool_calls, decision.tool_calls)
+    |> Map.put(:confidence, decision.confidence)
     |> Map.put(:steps, steps)
     |> put_warning(warnings)
   end
