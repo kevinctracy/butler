@@ -441,16 +441,22 @@ defmodule Butler.Chat do
 
   defp normalize_tool_calls(tool_calls) when is_list(tool_calls) do
     Enum.map(tool_calls, fn tool_call ->
-      %{
-        name: tool_call[:name] || tool_call["name"] || tool_call[:tool] || tool_call["tool"],
-        arguments:
-          normalize_arguments(
-            tool_call[:arguments] || tool_call["arguments"] || tool_call[:input] ||
-              tool_call["input"]
-          )
-      }
-      |> Enum.reject(fn {_key, value} -> is_nil(value) end)
-      |> Map.new()
+      case tool_call do
+        tool_call when is_map(tool_call) ->
+          %{
+            name: tool_call[:name] || tool_call["name"] || tool_call[:tool] || tool_call["tool"],
+            arguments:
+              normalize_arguments(
+                tool_call[:arguments] || tool_call["arguments"] || tool_call[:input] ||
+                  tool_call["input"]
+              )
+          }
+          |> Enum.reject(fn {_key, value} -> is_nil(value) end)
+          |> Map.new()
+
+        _other ->
+          %{}
+      end
     end)
     |> Enum.filter(&(&1[:name] || &1["name"]))
   end

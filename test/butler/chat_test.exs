@@ -359,6 +359,38 @@ defmodule Butler.ChatTest do
     assert response.raw_content =~ "\"tool_calls\""
   end
 
+  test "ignores non-map tool call entries instead of crashing" do
+    provider = fn _messages, _context ->
+      {:ok,
+       %{
+         content:
+           Jason.encode!(%{
+             "assistant_message" => "Planning...",
+             "tool_calls" => ["list_live_ops", "get_tournament_setup_blockers"],
+             "done" => false
+           })
+       }}
+    end
+
+    assert {:ok, response} =
+             Chat.chat(
+               [%{role: :user, content: "Show live ops"}],
+               provider: :invalid_tool_shape,
+               providers: [
+                 invalid_tool_shape: [
+                   name: "Invalid Tool Shape",
+                   adapter: InvalidPlanProvider,
+                   requires_api_key: false,
+                   requires_model: false
+                 ]
+               ],
+               context: %{test_fun: provider}
+             )
+
+    assert response.tool_calls == []
+    assert response.content == "Planning..."
+  end
+
   test "runs a multi-step tool loop through the host executor" do
     tools = [ListOrganizationsTool, CreateTournamentTool]
 
