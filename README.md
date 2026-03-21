@@ -1,33 +1,45 @@
 # Butler
 
-Butler is an Elixir library for embedding a provider-flexible chat agent into a host application.
+Butler is an Elixir library for embedding an assistant runtime into a host application.
 
-Its job is to provide:
+Butler owns:
 
-- provider-flexible chat orchestration
-- a stable adapter layer for OpenAI, OpenAI-compatible vendors, and future internal models
-- host-supplied tool catalogs and assistant instructions
-- a clean boundary between model execution and the host app's authorization logic
+- provider selection and fallback
+- staged model interaction contracts
+- host tool normalization
+- reusable shared tools such as `web_search`
+- a clean boundary between model output and host-executed workflows
 
-Butler should not own your app's business authorization or talk directly to your app's database.
+Butler does not own:
 
-## Package Shape
+- web UI
+- authentication
+- business authorization
+- direct database access
 
-Current direction:
+The host app remains responsible for permissions, workflow execution, and final side effects.
 
-- `Butler.chat/2`: primary public API
-- `Butler.Providers`: registry for configured provider selection
-- `Butler.Providers.<Vendor>`: adapter modules
-- built-in OpenAI-compatible entries for `openrouter`, `groq`, `xai`, `together`, `fireworks`, and `deepinfra`
-- `Butler.Tools`: host-supplied tool normalization
-- `Butler.Tool`: optional behaviour for host-defined tool modules
-- built-in optional tool modules such as `Butler.Tools.WebSearch`
+## Public API
 
-The active provider can come from call-time options, host app config, or environment variables.
+Current primary APIs:
 
-Roadmap:
+- `Butler.chat/2`
+  - freeform chat/runtime loop for host-supplied tools
+- `Butler.extract_intent/2`
+  - strict JSON extraction stage for intent classification and parameter capture
+- `Butler.available_providers/1`
+- `Butler.resolved_provider/1`
 
-- `docs/butler-roadmap.md`
+Core modules:
+
+- `Butler.Chat`
+- `Butler.Providers`
+- `Butler.Providers.<Vendor>`
+- `Butler.Tools`
+- `Butler.Tool`
+- `Butler.Tools.WebSearch`
+
+Roadmap and staged-runtime tasks live in [docs/butler-roadmap.md](/Volumes/projects/schoolprojets/butler/docs/butler-roadmap.md) and [docs/chat_todo.md](/Volumes/projects/schoolprojets/butler/docs/chat_todo.md).
 
 ## Usage
 
@@ -37,7 +49,7 @@ mix deps.get
 mix test
 ```
 
-Example:
+Freeform tool-chat example:
 
 ```elixir
 tools = [
@@ -65,7 +77,36 @@ Butler.chat(messages,
 )
 ```
 
-To opt into Butler's shared web search capability, expose the built-in tool module:
+Structured extraction example:
+
+```elixir
+messages = [
+  %{role: :user, content: "Create a 16 team basketball bracket for Nightfall Esports"}
+]
+
+intents = [
+  %{
+    name: "create_tournament_blueprint",
+    description: "Create or copy a tournament blueprint",
+    parameters: %{
+      organization_name: "Organization name",
+      discipline_slug: "Discipline slug",
+      format_type: "Tournament format",
+      entrant_count: "Number of entrants"
+    }
+  },
+  %{name: "unknown", description: "Fallback intent", parameters: %{}}
+]
+
+Butler.extract_intent(messages,
+  provider: :openai,
+  model: "gpt-5.4-nano",
+  intents: intents,
+  instructions: "You are the extraction stage for a tournament assistant."
+)
+```
+
+To opt into Butler's shared web-search capability, expose the built-in tool module:
 
 ```elixir
 tools = [
@@ -79,7 +120,10 @@ tools = [
 You can configure Butler in three ways:
 
 1. Call-time options passed to `Butler.chat/2`
-2. Host app config:
+2. Host app config
+3. Environment variables
+
+### Host config
 
 ```elixir
 config :butler, Butler,
@@ -133,7 +177,28 @@ config :butler, Butler,
 
 Butler will try the primary provider first, then move through the fallback list on retryable runtime failures such as timeouts, connection failures, rate limits, and 5xx responses.
 
-3. Environment variables:
+Stage-specific overrides are also supported:
+
+```elixir
+Butler.extract_intent(messages,
+  provider: :openai,
+  model: "gpt-5.4-mini",
+  extract_provider: :openai,
+  extract_model: "gpt-5.4-nano"
+)
+```
+
+Or with grouped stage maps:
+
+```elixir
+Butler.extract_intent(messages,
+  provider: :openai,
+  stage_providers: %{extract: :openai},
+  stage_models: %{extract: "gpt-5.4-nano"}
+)
+```
+
+### Environment
 
 ```bash
 export BUTLER_PROVIDER=openai
@@ -175,7 +240,23 @@ Once configured, Butler-powered chatbots can use `web_search` for current events
 external facts, and grounded lookups without each host app having to rebuild the
 same tool from scratch.
 
-If no external provider is configured, Butler falls back to its built-in internal planning provider so the package still works locally.
+## Recommended Host Pattern
+
+Butler works best when the host app uses a staged runtime:
+
+1. extract intent and parameters with `Butler.extract_intent/2`
+2. let the host app choose a deterministic workflow
+3. let the host app execute validated actions
+4. optionally use `Butler.chat/2` or a template to summarize the result
+
+Smaller models perform much better when they are constrained to:
+
+- intent classification
+- parameter extraction
+- clarification detection
+- short response phrasing
+
+rather than open-ended tool planning.
 
 ## Tournamentastic Integration
 

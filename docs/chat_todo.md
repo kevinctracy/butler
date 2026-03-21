@@ -76,14 +76,14 @@ The main target is reliability with smaller models and lower cost, not maximal a
 
 ### Runtime stages
 
-- [ ] Add a first-class `intent_extraction` stage to Butler core.
+- [x] Add a first-class `intent_extraction` stage to Butler core.
 - [ ] Add a first-class `decision` stage separate from execution.
 - [ ] Add a first-class `response_generation` stage.
 - [ ] Keep the current freeform loop only as an optional advanced mode, not the default path.
 
 ### Contracts
 
-- [ ] Define a strict extraction schema:
+- [x] Define a strict extraction schema:
   - `intent`
   - `parameters`
   - `missing_parameters`
@@ -116,8 +116,8 @@ The main target is reliability with smaller models and lower cost, not maximal a
 
 ### Provider layer
 
-- [ ] Let Butler resolve providers by stage, not only by whole-chat request.
-- [ ] Support a model map like:
+- [x] Let Butler resolve providers by stage, not only by whole-chat request.
+- [x] Support a model map like:
   - `extract`
   - `decide`
   - `respond`
@@ -131,9 +131,9 @@ The main target is reliability with smaller models and lower cost, not maximal a
 
 ### Safety and validation
 
-- [ ] Make strict JSON parsing the default for extraction/decision stages.
-- [ ] Reject prose where strict structured output is required.
-- [ ] Preserve a friendly user-facing failure when a model returns invalid JSON.
+- [x] Make strict JSON parsing the default for extraction/decision stages.
+- [x] Reject prose where strict structured output is required.
+- [x] Preserve a friendly user-facing failure when a model returns invalid JSON.
 - [ ] Make confirmation gating part of Butler’s runtime contract, not only prompt text.
 
 ### Debug and observability
@@ -183,37 +183,38 @@ The main target is reliability with smaller models and lower cost, not maximal a
 
 ### Intent set
 
-- [ ] Define the first Tournamentastic intent list.
-- [ ] Start with 5 to 10 high-value intents.
+- [x] Define the first Tournamentastic intent list.
+- [x] Start with 5 to 10 high-value intents.
 
 Recommended first intents:
 
-- [ ] `create_tournament_blueprint`
+- [x] `create_tournament_blueprint`
 - [ ] `confirm_create_tournament`
-- [ ] `list_tournament_setup_blockers`
-- [ ] `list_live_ops`
-- [ ] `open_tournament`
-- [ ] `open_organization`
+- [x] `list_tournament_setup_blockers`
+- [x] `list_live_ops`
+- [x] `open_tournament`
+- [x] `open_organization`
 - [ ] `create_mock_bracket`
 - [ ] `create_pool_play_tournament`
 
 ### Workflow definitions
 
-- [ ] Add deterministic Tournamentastic workflows for:
+- [x] Add deterministic Tournamentastic workflows for:
   - tournament blueprint creation
   - tournament creation after confirmation
+- [ ] Extend deterministic Tournamentastic workflows for:
   - division creation
   - entrant seeding / mock entrant generation
   - bracket generation
   - pool-play generation
-- [ ] Make “preview first, then execute” the default for create/build flows.
+- [x] Make “preview first, then execute” the default for create/build flows.
 
 ### Create flow behavior
 
-- [ ] For create/copy/recreate requests, first produce a plain-language blueprint.
-- [ ] Require the user to confirm the blueprint before writes.
-- [ ] After confirmation, run deterministic backend steps instead of asking the model to improvise the sequence.
-- [ ] Return links to the resulting tournament and the next action screen.
+- [x] For create/copy/recreate requests, first produce a plain-language blueprint.
+- [x] Require the user to confirm the blueprint before writes.
+- [x] After confirmation, run deterministic backend steps instead of asking the model to improvise the sequence.
+- [x] Return links to the resulting tournament and the next action screen.
 
 ### Tournamentastic tool surface
 
@@ -238,14 +239,14 @@ Write tools:
 
 ### UI and debug
 
-- [ ] Show staged debug in the widget and full assistant:
+- [x] Show staged debug in the widget and full assistant:
   - extracted intent
   - extracted params
   - missing fields
   - chosen workflow
   - executed steps
   - provider/model by stage
-- [ ] Keep pending debug visible before the reply finishes.
+- [x] Keep pending debug visible before the reply finishes.
 
 ## Web Search Tasks
 
@@ -258,7 +259,7 @@ Write tools:
 
 ### Butler tests
 
-- [ ] Add tests for strict extraction parsing.
+- [x] Add tests for strict extraction parsing.
 - [ ] Add tests for stage escalation.
 - [ ] Add tests for invalid JSON handling per stage.
 - [ ] Add tests for confirmation gating.
@@ -266,8 +267,8 @@ Write tools:
 
 ### Tournamentastic tests
 
-- [ ] Add tests for blueprint-first tournament creation.
-- [ ] Add tests for confirm-then-create flows.
+- [x] Add tests for blueprint-first tournament creation.
+- [x] Add tests for confirm-then-create flows.
 - [ ] Add tests for deterministic bracket creation workflows.
 - [ ] Add tests for organization resolution and disambiguation.
 - [ ] Add tests for staged debug rendering in the widget.
@@ -276,9 +277,9 @@ Write tools:
 
 ### Phase 1
 
-- [ ] Implement `intent_extraction` in Butler.
-- [ ] Define Tournamentastic intent list.
-- [ ] Add first deterministic create-tournament workflow.
+- [x] Implement `intent_extraction` in Butler.
+- [x] Define Tournamentastic intent list.
+- [x] Add first deterministic create-tournament workflow.
 
 ### Phase 2
 
