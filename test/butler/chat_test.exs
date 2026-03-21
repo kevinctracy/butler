@@ -391,6 +391,40 @@ defmodule Butler.ChatTest do
     assert response.content == "Planning..."
   end
 
+  test "ignores fenced JSON objects that are not valid agent envelopes" do
+    provider = fn _messages, _context ->
+      {:ok,
+       %{
+         content: """
+         Here is some analysis:
+
+         ```json
+         {"id": 3, "name": "Nightfall Esports"}
+         ```
+         """
+       }}
+    end
+
+    assert {:ok, response} =
+             Chat.chat(
+               [%{role: :user, content: "Create a tournament in Nightfall"}],
+               provider: :non_envelope_json,
+               providers: [
+                 non_envelope_json: [
+                   name: "Non Envelope JSON",
+                   adapter: InvalidPlanProvider,
+                   requires_api_key: false,
+                   requires_model: false
+                 ]
+               ],
+               context: %{test_fun: provider}
+             )
+
+    assert response.content =~ "invalid tool plan"
+    assert response.tool_calls == []
+    assert response.raw_content =~ "\"id\": 3"
+  end
+
   test "runs a multi-step tool loop through the host executor" do
     tools = [ListOrganizationsTool, CreateTournamentTool]
 

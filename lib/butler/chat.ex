@@ -483,8 +483,11 @@ defmodule Butler.Chat do
 
     Enum.find_value(candidates, :error, fn candidate ->
       case Jason.decode(candidate) do
-        {:ok, %{} = envelope} -> {:ok, envelope}
-        _error -> nil
+        {:ok, %{} = envelope} ->
+          if valid_agent_envelope?(envelope), do: {:ok, envelope}, else: nil
+
+        _error ->
+          nil
       end
     end)
   end
@@ -499,6 +502,13 @@ defmodule Butler.Chat do
   defp summarize_schema(%{"type" => "object"} = schema), do: summarize_schema_object(schema)
   defp summarize_schema(%{type: "object"} = schema), do: summarize_schema_object(schema)
   defp summarize_schema(schema), do: Jason.encode!(schema)
+
+  defp valid_agent_envelope?(envelope) when is_map(envelope) do
+    Map.has_key?(envelope, "tool_calls") or
+      Map.has_key?(envelope, "assistant_message") or
+      Map.has_key?(envelope, "message") or
+      Map.has_key?(envelope, "done")
+  end
 
   defp summarize_schema_object(schema) do
     properties = schema["properties"] || schema[:properties] || %{}
