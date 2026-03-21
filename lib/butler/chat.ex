@@ -162,6 +162,9 @@ defmodule Butler.Chat do
           decision.tool_calls == [] ->
             {:ok, response_with_state}
 
+          decision.requires_confirmation ->
+            {:ok, response_with_state}
+
           is_nil(executor) ->
             {:ok, response_with_state}
 
@@ -350,6 +353,8 @@ defmodule Butler.Chat do
       "tool_calls": [
         {"name": "tool_name", "arguments": {"key": "value"}}
       ],
+      "confidence": 0.0,
+      "requires_confirmation": false,
       "done": false
     }
 
@@ -361,6 +366,9 @@ defmodule Butler.Chat do
     - Return only one JSON object. Do not add markdown, prose, code fences, bullet lists, or explanations outside that JSON object.
     - `arguments` must contain only concrete values for the next tool call.
     - Never include `input_schema`, `next_tool_name`, `next_tool_calls`, or planning scratchpad fields in the response.
+    - Before calling any write or mutating tool for the first time, set `"requires_confirmation": true`, describe what you are about to do in `assistant_message`, include your `confidence` score, and return `"tool_calls": []` and `"done": true` to ask the user first.
+    - If the immediately preceding assistant turn asked for confirmation and the user's reply confirms it, proceed with `"requires_confirmation": false` and include the tool calls.
+    - `confidence` is a value between 0.0 and 1.0 reflecting how certain you are about the intended action and parameters.
     - When a workflow needs multiple steps, call the next necessary tool after reading prior tool results.
     - When the task is complete, return `"tool_calls": []` and `"done": true`.
     - If no tool is needed, return `"tool_calls": []` and `"done": true`.
@@ -426,6 +434,8 @@ defmodule Butler.Chat do
         %{
           assistant_message: response.content,
           tool_calls: tool_calls,
+          confidence: nil,
+          requires_confirmation: false,
           done: false
         }
 
@@ -438,6 +448,8 @@ defmodule Butler.Chat do
               assistant_message:
                 envelope["assistant_message"] || envelope["message"] || envelope["content"] || "",
               tool_calls: normalize_tool_calls(envelope["tool_calls"] || []),
+              confidence: envelope["confidence"],
+              requires_confirmation: envelope["requires_confirmation"] == true,
               done: envelope["done"] == true
             }
 
@@ -447,10 +459,18 @@ defmodule Butler.Chat do
                 assistant_message:
                   "I could not execute that request because the model returned an invalid tool plan. No changes were made.",
                 tool_calls: [],
+                confidence: nil,
+                requires_confirmation: false,
                 done: true
               }
             else
-              %{assistant_message: response.content, tool_calls: [], done: true}
+              %{
+                assistant_message: response.content,
+                tool_calls: [],
+                confidence: nil,
+                requires_confirmation: false,
+                done: true
+              }
             end
         end
     end
