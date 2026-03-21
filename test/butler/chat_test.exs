@@ -44,6 +44,21 @@ defmodule Butler.ChatTest do
     end
   end
 
+  defmodule EchoInstructionsProvider do
+    @behaviour Butler.Providers.Provider
+
+    @impl true
+    def display_name, do: "Echo Instructions"
+
+    @impl true
+    def capabilities, do: %{tools: true, streaming: false, reasoning: true}
+
+    @impl true
+    def chat(_messages, context) do
+      {:ok, %{content: context.instructions, suggested_tools: []}}
+    end
+  end
+
   test "internal provider suggests relevant host tools for write requests" do
     tools = [
       CreateTournamentTool,
@@ -106,5 +121,26 @@ defmodule Butler.ChatTest do
     assert response.content == "Backup provider answered"
     assert response.warning =~ "Private Llama failed at runtime"
     assert response.warning =~ "Trying the next provider"
+  end
+
+  test "adds an MCP-style tool guide to provider instructions" do
+    assert {:ok, response} =
+             Chat.chat(
+               [%{role: :user, content: "Create a tournament"}],
+               provider: :echo_tools,
+               tools: [CreateTournamentTool],
+               providers: [
+                 echo_tools: [
+                   name: "Echo Tools",
+                   adapter: EchoInstructionsProvider,
+                   requires_api_key: false,
+                   requires_model: false
+                 ]
+               ]
+             )
+
+    assert response.content =~ "Available host tools:"
+    assert response.content =~ "create_tournament"
+    assert response.content =~ "Create a tournament for an organization the current user manages"
   end
 end

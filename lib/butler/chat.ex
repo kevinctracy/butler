@@ -61,11 +61,19 @@ defmodule Butler.Chat do
   end
 
   defp base_context(tool_catalog, opts) do
+    instructions =
+      [
+        Keyword.get(opts, :instructions, @default_instructions),
+        render_tool_guide(tool_catalog)
+      ]
+      |> Enum.reject(&blank?/1)
+      |> Enum.join("\n\n")
+
     (Keyword.get(opts, :context, %{}) || %{})
     |> Map.new()
     |> Map.merge(%{
       tools: tool_catalog,
-      instructions: Keyword.get(opts, :instructions, @default_instructions),
+      instructions: instructions,
       surface: Keyword.get(opts, :surface)
     })
   end
@@ -167,4 +175,27 @@ defmodule Butler.Chat do
       usage: response[:usage] || response["usage"]
     }
   end
+
+  defp render_tool_guide([]), do: nil
+
+  defp render_tool_guide(tool_catalog) do
+    lines =
+      Enum.map(tool_catalog, fn tool ->
+        base = "- #{tool.name} [scope=#{tool.scope || :unspecified}]: #{tool.description}"
+
+        case tool[:input_schema] do
+          nil -> base
+          schema -> base <> "\n  input_schema: " <> Jason.encode!(schema)
+        end
+      end)
+
+    """
+    Available host tools:
+    #{Enum.join(lines, "\n")}
+
+    Use only these tool names when suggesting host actions. If a write-capable tool applies, prefer drafting the exact action the host should take.
+    """
+  end
+
+  defp blank?(value), do: value in [nil, ""]
 end
