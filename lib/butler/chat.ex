@@ -43,6 +43,7 @@ defmodule Butler.Chat do
   def format_error(:missing_api_base), do: "The selected provider is missing its API base."
   def format_error(:no_provider_selected), do: "No AI provider is configured for Butler."
   def format_error(:no_provider_available), do: "No reachable AI provider is currently available."
+  def format_error(:invalid_tool_plan), do: "The model returned an invalid tool plan."
   def format_error(:not_implemented), do: "The selected provider adapter is not implemented yet."
   def format_error(reason) when is_binary(reason), do: reason
   def format_error(reason), do: "Reason: #{inspect(reason)}."
@@ -247,6 +248,7 @@ defmodule Butler.Chat do
 
     %{
       content: response[:content] || response["content"] || "",
+      raw_content: response[:content] || response["content"] || "",
       provider: resolution.id,
       provider_name: resolution.name,
       model: resolution.model,
@@ -266,7 +268,7 @@ defmodule Butler.Chat do
 
         case tool[:input_schema] do
           nil -> base
-          schema -> base <> "\n  input_schema: " <> Jason.encode!(schema)
+          schema -> base <> "\n  arguments: " <> summarize_schema(schema)
         end
       end)
 
@@ -274,13 +276,14 @@ defmodule Butler.Chat do
     Available host tools:
     #{Enum.join(lines, "\n")}
 
-    Use only these tool names when suggesting host actions. If a write-capable tool applies, prefer drafting the exact action the host should take.
+    Use only these tool names when suggesting host actions.
+    Use concrete argument values only. Never copy the schema itself into `arguments`.
     """
   end
 
   defp render_agent_contract do
     """
-    When you need host tools, respond with JSON only using this shape:
+    When you need host tools, respond with JSON only using exactly this shape:
     {
       "assistant_message": "brief progress or final summary",
       "tool_calls": [
@@ -291,9 +294,13 @@ defmodule Butler.Chat do
 
     Rules:
     - Use only tool names from the available host tool catalog.
+    - Return only one JSON object. Do not add markdown, prose, code fences, bullet lists, or explanations outside that JSON object.
+    - `arguments` must contain only concrete values for the next tool call.
+    - Never include `input_schema`, `next_tool_name`, `next_tool_calls`, or planning scratchpad fields in the response.
     - When a workflow needs multiple steps, call the next necessary tool after reading prior tool results.
     - When the task is complete, return `"tool_calls": []` and `"done": true`.
     - If no tool is needed, return `"tool_calls": []` and `"done": true`.
+    - If you need user clarification, ask a short direct question in `assistant_message` and return `"tool_calls": []` and `"done": true`.
     """
   end
 
@@ -319,7 +326,16 @@ defmodule Butler.Chat do
             }
 
           :error ->
-            %{assistant_message: response.content, tool_calls: [], done: true}
+            if invalid_tool_plan?(response.content) do
+              %{
+                assistant_message:
+                  "I could not execute that request because the model returned an invalid tool plan. No changes were made.",
+                tool_calls: [],
+                done: true
+              }
+            else
+              %{assistant_message: response.content, tool_calls: [], done: true}
+            end
         end
     end
   end
@@ -405,6 +421,7 @@ defmodule Butler.Chat do
   defp finalize_response(decision, response, steps, warnings) do
     response
     |> Map.put(:content, decision.assistant_message || response.content)
+    |> Map.put(:raw_content, response.raw_content)
     |> Map.put(:tool_calls, decision.tool_calls)
     |> Map.put(:steps, steps)
     |> put_warning(warnings)
@@ -454,8 +471,9 @@ defmodule Butler.Chat do
 
   defp parse_json_envelope(content) when is_binary(content) do
     candidates =
-      [content, extract_fenced_json(content)]
+      [content | extract_fenced_json_blocks(content)]
       |> Enum.reject(&blank?/1)
+      |> Enum.uniq()
 
     Enum.find_value(candidates, :error, fn candidate ->
       case Jason.decode(candidate) do
@@ -467,12 +485,38 @@ defmodule Butler.Chat do
 
   defp parse_json_envelope(_content), do: :error
 
-  defp extract_fenced_json(content) do
-    case Regex.run(~r/```(?:json)?\s*(\{.*\})\s*```/s, content, capture: :all_but_first) do
-      [json] -> json
-      _match -> nil
-    end
+  defp extract_fenced_json_blocks(content) do
+    Regex.scan(~r/```(?:json)?\s*(\{.*?\})\s*```/s, content, capture: :all_but_first)
+    |> Enum.map(fn [json] -> json end)
   end
+
+  defp summarize_schema(%{"type" => "object"} = schema), do: summarize_schema_object(schema)
+  defp summarize_schema(%{type: "object"} = schema), do: summarize_schema_object(schema)
+  defp summarize_schema(schema), do: Jason.encode!(schema)
+
+  defp summarize_schema_object(schema) do
+    properties = schema["properties"] || schema[:properties] || %{}
+    required = MapSet.new(schema["required"] || schema[:required] || [])
+
+    properties
+    |> Enum.map(fn {name, definition} ->
+      type = definition["type"] || definition[:type] || "value"
+      required? = MapSet.member?(required, to_string(name))
+      suffix = if required?, do: " required", else: " optional"
+      "#{name}: #{type}#{suffix}"
+    end)
+    |> Enum.join(", ")
+  end
+
+  defp invalid_tool_plan?(content) when is_binary(content) do
+    lowered = String.downcase(content)
+    trimmed = String.trim_leading(content)
+
+    (String.contains?(lowered, "```json") or String.starts_with?(trimmed, "{")) and
+      parse_json_envelope(content) == :error
+  end
+
+  defp invalid_tool_plan?(_content), do: false
 
   defp encode_tool_message(status, tool_name, payload) do
     Jason.encode!(%{

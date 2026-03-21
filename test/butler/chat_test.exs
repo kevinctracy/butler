@@ -72,6 +72,63 @@ defmodule Butler.ChatTest do
     end
   end
 
+  defmodule FencedJsonProvider do
+    @behaviour Butler.Providers.Provider
+
+    @impl true
+    def display_name, do: "Fenced JSON"
+
+    @impl true
+    def capabilities, do: %{tools: true, streaming: false, reasoning: true}
+
+    @impl true
+    def chat(messages, _context) do
+      tool_messages = Enum.filter(messages, &(&1[:role] == :tool))
+
+      response =
+        case tool_messages do
+          [] ->
+            """
+            I found the next action.
+
+            ```json
+            {
+              "assistant_message": "Listing organizations first.",
+              "tool_calls": [{"name": "list_organizations", "arguments": {}}],
+              "done": false
+            }
+            ```
+            """
+
+          _tool_messages ->
+            """
+            ```json
+            {
+              "assistant_message": "Nightfall Esports, Riverton Athletics",
+              "tool_calls": [],
+              "done": true
+            }
+            ```
+            """
+        end
+
+      {:ok, %{content: response}}
+    end
+  end
+
+  defmodule InvalidPlanProvider do
+    @behaviour Butler.Providers.Provider
+
+    @impl true
+    def display_name, do: "Invalid Plan"
+
+    @impl true
+    def capabilities, do: %{tools: true, streaming: false, reasoning: true}
+
+    @impl true
+    def chat(messages, context), do: context[:test_fun].(messages, context)
+  end
+
   defmodule MultiStepProvider do
     @behaviour Butler.Providers.Provider
 
@@ -241,6 +298,65 @@ defmodule Butler.ChatTest do
     assert response.content =~ "Available host tools:"
     assert response.content =~ "create_tournament"
     assert response.content =~ "Create a tournament for an organization the current user manages"
+    assert response.content =~ "Use concrete argument values only"
+    refute response.content =~ "\"input_schema\""
+  end
+
+  test "parses a fenced JSON tool envelope when the provider adds surrounding prose" do
+    assert {:ok, response} =
+             Chat.chat(
+               [%{role: :user, content: "List my organizations"}],
+               provider: :fenced_json,
+               tools: [ListOrganizationsTool],
+               execute_tool: fn "list_organizations", %{}, _context ->
+                 {:ok, %{content: "Nightfall Esports, Riverton Athletics"}}
+               end,
+               providers: [
+                 fenced_json: [
+                   name: "Fenced JSON",
+                   adapter: FencedJsonProvider,
+                   requires_api_key: false,
+                   requires_model: false
+                 ]
+               ]
+             )
+
+    assert response.content == "Nightfall Esports, Riverton Athletics"
+    assert Enum.map(response.steps, & &1.tool) == ["list_organizations"]
+  end
+
+  test "replaces malformed tool-plan prose with a friendly no-op message" do
+    malformed_content = """
+    I can help with that.
+
+    ```json
+    {
+      "assistant_message": "Planning...",
+      "tool_calls": [{"name": "create_tournament", "arguments": {"input_schema": {"type": "object"}}}]
+    """
+
+    provider = fn _messages, _context -> {:ok, %{content: malformed_content}} end
+
+    assert {:ok, response} =
+             Chat.chat(
+               [%{role: :user, content: "Create a tournament"}],
+               provider: :invalid_plan,
+               tools: [CreateTournamentTool],
+               providers: [
+                 invalid_plan: [
+                   name: "Invalid Plan",
+                   adapter: InvalidPlanProvider,
+                   requires_api_key: false,
+                   requires_model: false
+                 ]
+               ],
+               context: %{test_fun: provider}
+             )
+
+    assert response.content =~ "invalid tool plan"
+    assert response.tool_calls == []
+    assert response.steps == []
+    assert response.raw_content =~ "\"tool_calls\""
   end
 
   test "runs a multi-step tool loop through the host executor" do
