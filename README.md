@@ -21,6 +21,7 @@ Current direction:
 - built-in OpenAI-compatible entries for `openrouter`, `groq`, `xai`, `together`, `fireworks`, and `deepinfra`
 - `Butler.Tools`: host-supplied tool normalization
 - `Butler.Tool`: optional behaviour for host-defined tool modules
+- built-in optional tool modules such as `Butler.Tools.WebSearch`
 
 The active provider can come from call-time options, host app config, or environment variables.
 
@@ -62,6 +63,15 @@ Butler.chat(messages,
   instructions: "You are the Tournamentastic operations assistant.",
   context: %{user_id: 42, organization_id: 7}
 )
+```
+
+To opt into Butler's shared web search capability, expose the built-in tool module:
+
+```elixir
+tools = [
+  Butler.Tools.WebSearch,
+  MyApp.Butler.Tools.ListProjects
+]
 ```
 
 ## Configuration
@@ -131,6 +141,39 @@ export OPENAI_API_KEY=...
 export BUTLER_MODEL=gpt-5.4-mini
 export BUTLER_FALLBACK_PROVIDERS=openrouter,xai,internal
 ```
+
+## Built-In Web Search
+
+Butler can provide a reusable `web_search` tool across multiple host apps.
+It remains opt-in: each host app decides whether to add `Butler.Tools.WebSearch`
+to its tool registry.
+
+Current built-in adapter:
+
+- `Butler.WebSearch.Tavily`
+
+Configuration example:
+
+```elixir
+config :butler, Butler,
+  web_search: [
+    adapter: Butler.WebSearch.Tavily,
+    api_key: System.get_env("TAVILY_API_KEY"),
+    max_results: 5
+  ]
+```
+
+Or via environment:
+
+```bash
+export BUTLER_WEB_SEARCH_ADAPTER=tavily
+export TAVILY_API_KEY=...
+export BUTLER_WEB_SEARCH_MAX_RESULTS=5
+```
+
+Once configured, Butler-powered chatbots can use `web_search` for current events,
+external facts, and grounded lookups without each host app having to rebuild the
+same tool from scratch.
 
 If no external provider is configured, Butler falls back to its built-in internal planning provider so the package still works locally.
 
