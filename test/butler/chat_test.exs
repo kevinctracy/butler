@@ -209,6 +209,41 @@ defmodule Butler.ChatTest do
     end
   end
 
+  defmodule ExtractionProvider do
+    @behaviour Butler.Providers.Provider
+
+    @impl true
+    def display_name, do: "Extraction Provider"
+
+    @impl true
+    def capabilities, do: %{tools: false, streaming: false, reasoning: true}
+
+    @impl true
+    def chat(_messages, _context) do
+      {:ok,
+       %{
+         content: """
+         ```json
+         {
+           "intent": "create_tournament_blueprint",
+           "parameters": {
+             "organization_name": "Nightfall Esports",
+             "discipline_slug": "basketball",
+             "format_type": "single_elimination",
+             "entrant_count": 16,
+             "auto_generate_mock_teams": true
+           },
+           "missing_parameters": [],
+           "confidence": 0.94,
+           "requires_confirmation": false,
+           "clarification_question": null
+         }
+         ```
+         """
+       }}
+    end
+  end
+
   defmodule InvalidPlanProvider do
     @behaviour Butler.Providers.Provider
 
@@ -464,6 +499,50 @@ defmodule Butler.ChatTest do
 
     assert response.content == "Nightfall Esports, Riverton Athletics"
     assert Enum.map(response.steps, & &1.tool) == ["list_organizations"]
+  end
+
+  test "extracts a structured intent result for staged workflows" do
+    intents = [
+      %{
+        name: "create_tournament_blueprint",
+        description: "Create a tournament blueprint",
+        parameters: %{
+          organization_name: "Organization name",
+          discipline_slug: "Discipline slug",
+          format_type: "Bracket type"
+        }
+      },
+      %{name: "unknown", description: "Fallback intent", parameters: %{}}
+    ]
+
+    assert {:ok, extraction} =
+             Chat.extract_intent(
+               [%{role: :user, content: "Build a 16 team basketball bracket in Nightfall"}],
+               provider: :extraction_test,
+               intents: intents,
+               providers: [
+                 extraction_test: [
+                   name: "Extraction Test",
+                   adapter: ExtractionProvider,
+                   requires_api_key: false,
+                   requires_model: false
+                 ]
+               ]
+             )
+
+    assert extraction.intent == "create_tournament_blueprint"
+    assert extraction.parameters["organization_name"] == "Nightfall Esports"
+    assert extraction.parameters["discipline_slug"] == "basketball"
+    assert extraction.parameters["format_type"] == "single_elimination"
+    assert extraction.parameters["entrant_count"] == 16
+    assert extraction.parameters["auto_generate_mock_teams"] == true
+    assert extraction.missing_parameters == []
+    assert extraction.requires_confirmation == false
+    assert extraction.clarification_question == nil
+    assert extraction.confidence == 0.94
+    assert extraction.provider == :extraction_test
+    assert extraction.provider_name == "Extraction Test"
+    assert extraction.raw_content =~ "\"intent\": \"create_tournament_blueprint\""
   end
 
   test "replaces malformed tool-plan prose with a friendly no-op message" do

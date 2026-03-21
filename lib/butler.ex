@@ -10,6 +10,7 @@ defmodule Butler do
   alias Butler.Providers
 
   defdelegate chat(messages, opts \\ []), to: Chat
+  defdelegate extract_intent(messages, opts \\ []), to: Chat
   defdelegate available_providers(opts \\ []), to: Providers
   defdelegate resolved_provider(opts \\ []), to: Providers
 end

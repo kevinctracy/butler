@@ -38,12 +38,44 @@ defmodule Butler.Chat do
     end
   end
 
+  def extract_intent(messages, opts \\ []) when is_list(messages) do
+    intents = normalize_intents(Keyword.get(opts, :intents, []))
+    messages = normalize_messages(messages)
+    stage_opts = stage_opts(opts, :extract)
+    provider_chain = provider_chain(stage_opts)
+    base_context = extraction_context(intents, stage_opts)
+
+    case attempt_provider_chain(messages, provider_chain, base_context, stage_opts, []) do
+      {:ok, response, resolution, warnings} ->
+        normalized = normalize_response(response, resolution, warnings)
+
+        case parse_intent_result(normalized) do
+          {:ok, extraction} ->
+            {:ok,
+             extraction
+             |> Map.put(:provider, normalized.provider)
+             |> Map.put(:provider_name, normalized.provider_name)
+             |> Map.put(:model, normalized.model)
+             |> Map.put(:warning, normalized.warning)
+             |> Map.put(:usage, normalized.usage)
+             |> Map.put(:raw_content, normalized.raw_content)}
+
+          :error ->
+            {:error, format_error(:invalid_extraction)}
+        end
+
+      {:error, reason, _warnings} ->
+        {:error, format_error(reason)}
+    end
+  end
+
   def format_error(:missing_api_key), do: "The selected provider is missing its API key."
   def format_error(:missing_model), do: "The selected provider is missing its model."
   def format_error(:missing_api_base), do: "The selected provider is missing its API base."
   def format_error(:no_provider_selected), do: "No AI provider is configured for Butler."
   def format_error(:no_provider_available), do: "No reachable AI provider is currently available."
   def format_error(:invalid_tool_plan), do: "The model returned an invalid tool plan."
+  def format_error(:invalid_extraction), do: "The model returned an invalid intent extraction."
   def format_error(:not_implemented), do: "The selected provider adapter is not implemented yet."
   def format_error(reason) when is_binary(reason), do: reason
   def format_error(reason), do: "Reason: #{inspect(reason)}."
@@ -83,6 +115,26 @@ defmodule Butler.Chat do
     |> Map.merge(%{
       tools: tool_catalog,
       instructions: instructions,
+      surface: Keyword.get(opts, :surface)
+    })
+  end
+
+  defp extraction_context(intents, opts) do
+    instructions =
+      [
+        Keyword.get(opts, :instructions, @default_instructions),
+        render_intent_guide(intents),
+        render_extraction_contract()
+      ]
+      |> Enum.reject(&blank?/1)
+      |> Enum.join("\n\n")
+
+    (Keyword.get(opts, :context, %{}) || %{})
+    |> Map.new()
+    |> Map.merge(%{
+      intents: intents,
+      instructions: instructions,
+      stage: :extract,
       surface: Keyword.get(opts, :surface)
     })
   end
@@ -259,8 +311,6 @@ defmodule Butler.Chat do
     }
   end
 
-  defp render_tool_guide([]), do: nil
-
   defp render_tool_guide(tool_catalog) do
     lines =
       Enum.map(tool_catalog, fn tool ->
@@ -307,6 +357,56 @@ defmodule Butler.Chat do
     """
   end
 
+  defp render_intent_guide([]), do: nil
+
+  defp render_intent_guide(intents) do
+    lines =
+      Enum.map(intents, fn intent ->
+        parameters =
+          intent
+          |> Map.get(:parameters, %{})
+          |> Enum.map_join(", ", fn {name, description} -> "#{name}: #{description}" end)
+
+        base = "- #{intent.name}: #{intent.description}"
+
+        if parameters == "" do
+          base
+        else
+          base <> "\n  parameters: " <> parameters
+        end
+      end)
+
+    """
+    Available host intents:
+    #{Enum.join(lines, "\n")}
+
+    Choose exactly one intent from this list when the request matches one.
+    Return only concrete parameter values. Do not echo the schema.
+    """
+  end
+
+  defp render_extraction_contract do
+    """
+    Respond with JSON only using exactly this shape:
+    {
+      "intent": "intent_name_or_unknown",
+      "parameters": {"key": "value"},
+      "missing_parameters": ["field_name"],
+      "confidence": 0.0,
+      "requires_confirmation": false,
+      "clarification_question": null
+    }
+
+    Rules:
+    - The `intent` must exactly match one provided host intent name, or `unknown`.
+    - Return only one JSON object with no markdown, code fences, or prose.
+    - `parameters` must include only concrete values inferred from the user's request.
+    - If required information is missing, list it in `missing_parameters`.
+    - Ask at most one short clarification question in `clarification_question`.
+    - Use a confidence value between 0.0 and 1.0.
+    """
+  end
+
   defp parse_agent_decision(response) do
     tool_calls = normalize_tool_calls(response.tool_calls)
 
@@ -342,6 +442,32 @@ defmodule Butler.Chat do
               %{assistant_message: response.content, tool_calls: [], done: true}
             end
         end
+    end
+  end
+
+  defp parse_intent_result(response) do
+    case parse_json_object(response.content) do
+      {:ok, extraction} ->
+        extraction = normalize_envelope_keys(extraction)
+
+        {:ok,
+         %{
+           intent: extraction["intent"] || "unknown",
+           parameters: normalize_arguments(extraction["parameters"]),
+           missing_parameters:
+             extraction["missing_parameters"]
+             |> List.wrap()
+             |> Enum.map(&to_string/1),
+           confidence: normalize_confidence(extraction["confidence"]),
+           requires_confirmation: extraction["requires_confirmation"] == true,
+           clarification_question:
+             extraction["clarification_question"]
+             |> blank_to_nil(),
+           content: response.content
+         }}
+
+      :error ->
+        :error
     end
   end
 
@@ -507,9 +633,34 @@ defmodule Butler.Chat do
 
   defp parse_json_envelope(_content), do: :error
 
+  defp parse_json_object(content) when is_binary(content) do
+    json_candidates(content)
+    |> Enum.find_value(:error, fn candidate ->
+      case Jason.decode(candidate) do
+        {:ok, %{} = decoded} -> {:ok, decoded}
+        _error -> nil
+      end
+    end)
+  end
+
+  defp parse_json_object(_content), do: :error
+
   defp extract_fenced_json_blocks(content) do
     Regex.scan(~r/```(?:json)?\s*(\{.*?\})\s*```/s, content, capture: :all_but_first)
     |> Enum.map(fn [json] -> json end)
+  end
+
+  defp json_candidates(content) do
+    [content | extract_fenced_json_blocks(content)]
+    |> Enum.reject(&blank?/1)
+    |> Enum.flat_map(fn candidate ->
+      if probably_json_candidate?(candidate) do
+        [candidate, sanitize_json_candidate(candidate)]
+      else
+        [candidate]
+      end
+    end)
+    |> Enum.uniq()
   end
 
   defp sanitize_json_candidate(content) do
@@ -561,6 +712,18 @@ defmodule Butler.Chat do
       Map.has_key?(envelope, "done")
   end
 
+  defp normalize_intents(intents) when is_list(intents) do
+    Enum.map(intents, fn intent ->
+      %{
+        name: to_string(intent[:name] || intent["name"] || "unknown"),
+        description: intent[:description] || intent["description"] || "",
+        parameters: Map.new(intent[:parameters] || intent["parameters"] || %{})
+      }
+    end)
+  end
+
+  defp normalize_intents(_intents), do: []
+
   defp normalize_envelope_keys(value) when is_map(value) do
     value
     |> Enum.map(fn {key, nested} -> {normalize_envelope_key(key), normalize_envelope_keys(nested)} end)
@@ -592,6 +755,26 @@ defmodule Butler.Chat do
     end)
     |> Enum.join(", ")
   end
+
+  defp stage_opts(opts, :extract) do
+    opts
+    |> Keyword.put(:model, stage_model(opts, :extract))
+    |> maybe_put_provider(stage_provider(opts, :extract))
+  end
+
+  defp stage_model(opts, stage) do
+    stage_models = Keyword.get(opts, :stage_models, %{}) || %{}
+
+    Map.get(stage_models, stage) || Keyword.get(opts, :"#{stage}_model") || Keyword.get(opts, :model)
+  end
+
+  defp stage_provider(opts, stage) do
+    stage_providers = Keyword.get(opts, :stage_providers, %{}) || %{}
+    Map.get(stage_providers, stage) || Keyword.get(opts, :"#{stage}_provider")
+  end
+
+  defp maybe_put_provider(opts, nil), do: opts
+  defp maybe_put_provider(opts, provider), do: Keyword.put(opts, :provider, provider)
 
   defp invalid_tool_plan?(content) when is_binary(content) do
     lowered = String.downcase(content)
@@ -642,6 +825,18 @@ defmodule Butler.Chat do
   defp blank_to_nil(nil), do: nil
   defp blank_to_nil(""), do: nil
   defp blank_to_nil(value), do: value
+
+  defp normalize_confidence(value) when is_float(value), do: value
+  defp normalize_confidence(value) when is_integer(value), do: value / 1
+
+  defp normalize_confidence(value) when is_binary(value) do
+    case Float.parse(String.trim(value)) do
+      {confidence, _rest} -> confidence
+      :error -> 0.0
+    end
+  end
+
+  defp normalize_confidence(_value), do: 0.0
 
   defp blank?(value), do: value in [nil, ""]
 end
