@@ -195,7 +195,8 @@ config :butler, Butler,
   ]
 ```
 
-You can declare a runtime failover chain as well:
+You can declare a runtime failover chain as well. For example, to try a local 3B
+llama model first and fall back to hosted providers:
 
 ```elixir
 config :butler, Butler,
@@ -206,8 +207,8 @@ config :butler, Butler,
       name: "Private Llama",
       adapter: Butler.Providers.OpenAICompatible,
       api_base: "http://localhost:8080/v1",
-      default_model: "meta-llama/3.1-8b-instruct",
-      api_key_env: "PRIVATE_LLAMA_API_KEY"
+      default_model: "llama3.2:3b",
+      requires_api_key: false
     ]
   ]
 ```
@@ -238,10 +239,11 @@ Butler.extract_intent(messages,
 ### Environment
 
 ```bash
-export BUTLER_PROVIDER=openai
+export BUTLER_PROVIDER=private_llama
+export BUTLER_API_BASE=http://localhost:8080/v1
+export BUTLER_MODEL=llama3.2:3b
 export OPENAI_API_KEY=...
-export BUTLER_MODEL=gpt-5.4-mini
-export BUTLER_FALLBACK_PROVIDERS=openrouter,xai,internal
+export BUTLER_FALLBACK_PROVIDERS=openai,xai,internal
 ```
 
 ## Built-In Web Search
