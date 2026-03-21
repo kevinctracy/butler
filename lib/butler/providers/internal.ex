@@ -13,18 +13,30 @@ defmodule Butler.Providers.Internal do
 
   @impl true
   def chat(messages, context) do
-    latest_user_message = latest_user_message(messages)
-    tools = Tools.catalog(context[:tools] || [])
-    matching_tools = rank_tools(latest_user_message, tools)
-    write_intent? = write_intent?(latest_user_message)
+    case latest_tool_message(messages) do
+      nil ->
+        latest_user_message = latest_user_message(messages)
+        tools = Tools.catalog(context[:tools] || [])
+        matching_tools = rank_tools(latest_user_message, tools)
+        write_intent? = write_intent?(latest_user_message)
 
-    {:ok,
-     %{
-       content: build_response(matching_tools, write_intent?),
-       suggested_tools: Enum.map(matching_tools, & &1.name),
-       tool_calls: build_tool_calls(matching_tools, latest_user_message),
-       mode: :simulated
-     }}
+        {:ok,
+         %{
+           content: build_response(matching_tools, write_intent?),
+           suggested_tools: Enum.map(matching_tools, & &1.name),
+           tool_calls: build_tool_calls(matching_tools, latest_user_message),
+           mode: :simulated
+         }}
+
+      tool_message ->
+        {:ok,
+         %{
+           content: summarize_tool_message(tool_message),
+           suggested_tools: [],
+           tool_calls: [],
+           mode: :simulated
+         }}
+    end
   end
 
   defp latest_user_message(messages) do
@@ -35,6 +47,15 @@ defmodule Butler.Providers.Internal do
       _message -> nil
     end)
     |> to_string()
+  end
+
+  defp latest_tool_message(messages) do
+    messages
+    |> Enum.reverse()
+    |> Enum.find(fn
+      %{role: role} when role in [:tool, "tool"] -> true
+      _message -> false
+    end)
   end
 
   defp build_response([], true) do
@@ -133,4 +154,21 @@ defmodule Butler.Providers.Internal do
       }
     ]
   end
+
+  defp summarize_tool_message(%{content: content, name: tool_name}) do
+    case Jason.decode(content) do
+      {:ok, %{"status" => "ok", "payload" => payload}} ->
+        payload_content(payload, tool_name)
+
+      {:ok, %{"status" => "error", "payload" => payload}} ->
+        "The host tool `#{tool_name}` failed: #{payload_content(payload, tool_name)}"
+
+      _error ->
+        content
+    end
+  end
+
+  defp payload_content(%{"content" => content}, _tool_name) when is_binary(content), do: content
+  defp payload_content(%{} = payload, tool_name), do: "Completed `#{tool_name}` with #{Jason.encode!(payload)}"
+  defp payload_content(payload, tool_name), do: "Completed `#{tool_name}` with #{inspect(payload)}"
 end

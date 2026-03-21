@@ -146,6 +146,28 @@ defmodule Butler.ChatTest do
     assert "create_tournament" in response.suggested_tools
   end
 
+  test "internal provider can execute a matched tool and return the tool result summary" do
+    assert {:ok, response} =
+             Chat.chat(
+               [%{role: :user, content: "Show tournaments needing setup"}],
+               provider: :internal,
+               tools: [
+                 %{
+                   name: :get_tournament_setup_blockers,
+                   description: "Show tournaments that still need setup work",
+                   scope: :read
+                 }
+               ],
+               execute_tool: fn "get_tournament_setup_blockers", %{"prompt" => _prompt}, _context ->
+                 {:ok, %{content: "Spring Setup needs divisions.", tournament_ids: [7]}}
+               end
+             )
+
+    assert response.content == "Spring Setup needs divisions."
+    assert Enum.map(response.steps, & &1.tool) == ["get_tournament_setup_blockers"]
+    assert response.tool_calls == []
+  end
+
   test "internal provider reports when no matching tools are available" do
     assert {:ok, response} =
              Chat.chat(
