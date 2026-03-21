@@ -294,6 +294,9 @@ defmodule Butler.Chat do
 
     Rules:
     - Use only tool names from the available host tool catalog.
+    - The `name` must exactly match one provided tool name.
+    - Never abbreviate, alias, pluralize, camelCase, or invent a tool name.
+    - If you are unsure which exact tool name fits, ask a short clarification question instead of guessing.
     - Return only one JSON object. Do not add markdown, prose, code fences, bullet lists, or explanations outside that JSON object.
     - `arguments` must contain only concrete values for the next tool call.
     - Never include `input_schema`, `next_tool_name`, `next_tool_calls`, or planning scratchpad fields in the response.

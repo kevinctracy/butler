@@ -299,6 +299,8 @@ defmodule Butler.ChatTest do
     assert response.content =~ "create_tournament"
     assert response.content =~ "Create a tournament for an organization the current user manages"
     assert response.content =~ "Use concrete argument values only"
+    assert response.content =~ "must exactly match one provided tool name"
+    assert response.content =~ "Never abbreviate, alias, pluralize, camelCase"
     refute response.content =~ "\"input_schema\""
   end
 
