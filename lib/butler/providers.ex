@@ -8,12 +8,26 @@ defmodule Butler.Providers do
   """
 
   alias Butler.Config
+  alias Butler.Providers.Anthropic
   alias Butler.Providers.Internal
   alias Butler.Providers.OpenAI
   alias Butler.Providers.OpenAICompatible
   alias Butler.Providers.Provider
 
   @builtin_registry %{
+    anthropic: %{
+      id: :anthropic,
+      adapter: Anthropic,
+      name: "Anthropic",
+      default_model: "claude-sonnet-4-5",
+      api_base: nil,
+      api_key: nil,
+      api_key_env: "ANTHROPIC_API_KEY",
+      requires_api_key: true,
+      requires_model: true,
+      headers: [],
+      request_options: []
+    },
     internal: %{
       id: :internal,
       adapter: Internal,
