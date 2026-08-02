@@ -127,7 +127,7 @@ defmodule Butler.Providers.OpenAICompatible do
     auth_headers =
       if blank?(settings.api_key), do: [], else: [{"authorization", "Bearer #{settings.api_key}"}]
 
-    Keyword.merge(auth_headers, settings.headers || [])
+    auth_headers ++ (settings.headers || [])
   end
 
   defp provider_requires_api_key?(%{requires_api_key: false}), do: false

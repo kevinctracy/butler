@@ -43,14 +43,15 @@ defmodule Butler.Providers.Anthropic do
 
       url = String.trim_trailing(settings.api_base || @api_base, "/") <> "/messages"
 
-      case Req.post(
-             url: url,
-             headers: [
-               {"x-api-key", settings.api_key},
-               {"anthropic-version", @anthropic_version}
-             ],
-             json: request_body
-           ) do
+      request_options =
+        settings.request_options
+        |> Keyword.merge(
+          url: url,
+          headers: authorization_headers(settings),
+          json: request_body
+        )
+
+      case Req.post(request_options) do
         {:ok, %Req.Response{status: status, body: body}} when status in 200..299 ->
           {:ok,
            %{
@@ -124,6 +125,13 @@ defmodule Butler.Providers.Anthropic do
     Tool result for #{message[:name] || "unknown_tool"}:
     #{message[:content] || ""}
     """
+  end
+
+  defp authorization_headers(settings) do
+    [
+      {"x-api-key", settings.api_key},
+      {"anthropic-version", @anthropic_version}
+    ] ++ (settings.headers || [])
   end
 
   defp extract_output_text(%{"content" => content}) when is_list(content) do

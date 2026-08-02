@@ -39,12 +39,11 @@ Core modules:
 - `Butler.Tool`
 - `Butler.Tools.WebSearch`
 
-Roadmap and staged-runtime tasks live in [docs/butler-roadmap.md](/Volumes/projects/schoolprojets/butler/docs/butler-roadmap.md) and [docs/chat_todo.md](/Volumes/projects/schoolprojets/butler/docs/chat_todo.md).
+Roadmap and staged-runtime tasks live in [docs/butler-roadmap.md](docs/butler-roadmap.md) and [docs/chat_todo.md](docs/chat_todo.md).
 
 ## Usage
 
 ```bash
-cd /Volumes/projects/schoolprojets/butler
 mix deps.get
 mix test
 ```
@@ -243,6 +242,7 @@ export BUTLER_PROVIDER=private_llama
 export BUTLER_API_BASE=http://localhost:8080/v1
 export BUTLER_MODEL=llama3.2:3b
 export OPENAI_API_KEY=...
+export ANTHROPIC_API_KEY=...
 export BUTLER_FALLBACK_PROVIDERS=openai,xai,internal
 ```
 

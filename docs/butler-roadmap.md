@@ -69,7 +69,7 @@ This is the preferred path for smaller and cheaper models.
 - [x] Add OpenAI adapter
 - [x] Add OpenAI-compatible adapter family
 - [x] Add xAI through OpenAI-compatible config
-- [ ] Add Anthropic adapter
+- [x] Add Anthropic adapter
 - [ ] Add provider contract tests across all adapters
 - [ ] Add provider capability metadata for JSON reliability and cost tier
 

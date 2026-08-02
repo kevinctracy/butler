@@ -37,11 +37,15 @@ defmodule Butler.Providers.OpenAI do
         String.trim_trailing(settings.api_base || "https://api.openai.com/v1", "/") <>
           "/responses"
 
-      case Req.post(
-             url: url,
-             headers: [{"authorization", "Bearer #{settings.api_key}"}],
-             json: request_body
-           ) do
+      request_options =
+        settings.request_options
+        |> Keyword.merge(
+          url: url,
+          headers: authorization_headers(settings),
+          json: request_body
+        )
+
+      case Req.post(request_options) do
         {:ok, %Req.Response{status: status, body: body}} when status in 200..299 ->
           {:ok,
            %{
@@ -80,6 +84,10 @@ defmodule Butler.Providers.OpenAI do
     Tool result for #{message[:name] || "unknown_tool"}:
     #{message[:content] || ""}
     """
+  end
+
+  defp authorization_headers(settings) do
+    [{"authorization", "Bearer #{settings.api_key}"}] ++ (settings.headers || [])
   end
 
   defp extract_output_text(%{"output_text" => text}) when is_binary(text) and text != "", do: text
