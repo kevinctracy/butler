@@ -787,14 +787,19 @@ defmodule Butler.Chat do
 
   defp normalize_envelope_keys(value) when is_map(value) do
     value
-    |> Enum.map(fn {key, nested} -> {normalize_envelope_key(key), normalize_envelope_keys(nested)} end)
+    |> Enum.map(fn {key, nested} ->
+      {normalize_envelope_key(key), normalize_envelope_keys(nested)}
+    end)
     |> Map.new()
   end
 
-  defp normalize_envelope_keys(value) when is_list(value), do: Enum.map(value, &normalize_envelope_keys/1)
+  defp normalize_envelope_keys(value) when is_list(value),
+    do: Enum.map(value, &normalize_envelope_keys/1)
+
   defp normalize_envelope_keys(value), do: value
 
-  defp normalize_envelope_key(key) when is_atom(key), do: key |> Atom.to_string() |> normalize_envelope_key()
+  defp normalize_envelope_key(key) when is_atom(key),
+    do: key |> Atom.to_string() |> normalize_envelope_key()
 
   defp normalize_envelope_key(key) when is_binary(key) do
     key
@@ -826,7 +831,8 @@ defmodule Butler.Chat do
   defp stage_model(opts, stage) do
     stage_models = Keyword.get(opts, :stage_models, %{}) || %{}
 
-    Map.get(stage_models, stage) || Keyword.get(opts, :"#{stage}_model") || Keyword.get(opts, :model)
+    Map.get(stage_models, stage) || Keyword.get(opts, :"#{stage}_model") ||
+      Keyword.get(opts, :model)
   end
 
   defp stage_provider(opts, stage) do
@@ -855,6 +861,17 @@ defmodule Butler.Chat do
     })
   end
 
+  # Structs, nil and booleans must be matched before the generic map and atom
+  # clauses, which would otherwise swallow them.
+  defp sanitize_json_value(%_struct{} = struct) do
+    struct
+    |> Map.from_struct()
+    |> sanitize_json_value()
+  end
+
+  defp sanitize_json_value(nil), do: nil
+  defp sanitize_json_value(value) when is_boolean(value), do: value
+
   defp sanitize_json_value(value) when is_map(value) do
     value
     |> Enum.map(fn
@@ -872,15 +889,6 @@ defmodule Butler.Chat do
   defp sanitize_json_value(value) when is_atom(value), do: Atom.to_string(value)
   defp sanitize_json_value(value) when is_binary(value), do: value
   defp sanitize_json_value(value) when is_number(value), do: value
-  defp sanitize_json_value(value) when is_boolean(value), do: value
-  defp sanitize_json_value(nil), do: nil
-
-  defp sanitize_json_value(%_struct{} = struct) do
-    struct
-    |> Map.from_struct()
-    |> sanitize_json_value()
-  end
-
   defp sanitize_json_value(value), do: inspect(value)
 
   defp blank_to_nil(nil), do: nil

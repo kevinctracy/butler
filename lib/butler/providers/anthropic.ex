@@ -15,8 +15,13 @@ defmodule Butler.Providers.Anthropic do
 
   @api_base "https://api.anthropic.com/v1"
   @anthropic_version "2023-06-01"
-  @default_model "claude-sonnet-4-5"
-  @default_max_tokens 8192
+  @default_model "claude-sonnet-5-6"
+
+  # Current Claude models always think, and thinking counts toward `max_tokens`.
+  # The response is not streamed, so no bytes arrive until the model finishes;
+  # Req's 15s default receive timeout is too short for that.
+  @default_max_tokens 16_000
+  @receive_timeout 120_000
 
   @impl true
   def display_name, do: "Anthropic"
@@ -49,7 +54,8 @@ defmodule Butler.Providers.Anthropic do
                {"x-api-key", settings.api_key},
                {"anthropic-version", @anthropic_version}
              ],
-             json: request_body
+             json: request_body,
+             receive_timeout: @receive_timeout
            ) do
         {:ok, %Req.Response{status: status, body: body}} when status in 200..299 ->
           {:ok,

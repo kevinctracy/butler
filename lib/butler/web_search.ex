@@ -52,7 +52,7 @@ defmodule Butler.WebSearch do
       api_key: config[:api_key] || env_api_key(adapter),
       api_base: config[:api_base],
       max_results:
-        config[:max_results] || env_integer("BUTLER_WEB_SEARCH_MAX_RESULTS") ||
+        config[:max_results] || env_integer(System.get_env("BUTLER_WEB_SEARCH_MAX_RESULTS")) ||
           @default_max_results,
       topic: config[:topic] || System.get_env("BUTLER_WEB_SEARCH_TOPIC"),
       search_depth: config[:search_depth] || System.get_env("BUTLER_WEB_SEARCH_DEPTH"),
