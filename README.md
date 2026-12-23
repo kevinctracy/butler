@@ -19,6 +19,8 @@ Butler does not own:
 
 The host app remains responsible for permissions, workflow execution, and final side effects.
 
+**Adding Butler to another app?** Follow the [host integration guide](docs/host-integration.md).
+
 ## Public API
 
 Current primary APIs:
@@ -39,7 +41,7 @@ Core modules:
 - `Butler.Tool`
 - `Butler.Tools.WebSearch`
 
-Roadmap and staged-runtime tasks live in [docs/butler-roadmap.md](/Volumes/projects/schoolprojets/butler/docs/butler-roadmap.md) and [docs/chat_todo.md](/Volumes/projects/schoolprojets/butler/docs/chat_todo.md).
+Roadmap and staged-runtime tasks live in [docs/butler-roadmap.md](docs/butler-roadmap.md) and [docs/chat_todo.md](docs/chat_todo.md).
 
 ## Usage
 
