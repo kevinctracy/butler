@@ -108,18 +108,7 @@ defmodule Butler.ProvidersTest do
     assert resolved.model == "llama3.2:1b"
   end
 
-  test "ignores blank top-level env overrides when nested provider options supply the model" do
-    original_model = System.get_env("BUTLER_MODEL")
-    original_provider = System.get_env("BUTLER_PROVIDER")
-
-    on_exit(fn ->
-      restore_env("BUTLER_MODEL", original_model)
-      restore_env("BUTLER_PROVIDER", original_provider)
-    end)
-
-    System.put_env("BUTLER_MODEL", "")
-    System.put_env("BUTLER_PROVIDER", "")
-
+  test "uses model from nested provider options when no top-level model is given" do
     resolved =
       Providers.resolved_provider(
         provider: :xai,
@@ -130,7 +119,4 @@ defmodule Butler.ProvidersTest do
     assert resolved.ready?
     assert resolved.model == "grok-4-1-fast"
   end
-
-  defp restore_env(key, nil), do: System.delete_env(key)
-  defp restore_env(key, value), do: System.put_env(key, value)
 end

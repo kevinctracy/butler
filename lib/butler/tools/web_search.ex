@@ -47,8 +47,15 @@ defmodule Butler.Tools.WebSearch do
   end
 
   @impl true
-  def execute(params, _context) do
-    case WebSearch.search(query(params), search_options(params)) do
+  def execute(params, context) do
+    web_search_opts =
+      context[:web_search] ||
+        get_in(context, [:exec_context, :context, :web_search]) ||
+        []
+
+    opts = Keyword.merge(List.wrap(web_search_opts), search_options(params))
+
+    case WebSearch.search(query(params), opts) do
       {:ok, result} ->
         {:ok,
          %{

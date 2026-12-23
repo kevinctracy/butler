@@ -154,54 +154,14 @@ application still decides whether and how to execute it through `execute_tool`.
 
 ## Configuration
 
-You can configure Butler in three ways:
+All configuration is passed as call-time options to `Butler.chat/2` or `Butler.extract_intent/2`. Butler does not read application config or environment variables for provider selection — the host app owns that.
 
-1. Call-time options passed to `Butler.chat/2`
-2. Host app config
-3. Environment variables
-
-### Host config
+Example with a custom local provider:
 
 ```elixir
-config :butler, Butler,
-  provider: :openai,
-  model: "gpt-5.4-mini",
-  provider_options: [api_key: System.get_env("OPENAI_API_KEY")]
-```
-
-You can also add providers as data instead of adding new hardcoded branches:
-
-```elixir
-config :butler, Butler,
-  provider: :openrouter,
-  providers: [
-    openrouter: [
-      name: "OpenRouter",
-      adapter: Butler.Providers.OpenAICompatible,
-      api_base: "https://openrouter.ai/api/v1",
-      api_key_env: "OPENROUTER_API_KEY"
-    ],
-    schoolgpu: [
-      name: "School GPU",
-      adapter: Butler.Providers.OpenAICompatible,
-      api_base: "http://localhost:8080/v1",
-      default_model: "meta-llama/3.1-8b-instruct",
-      api_key_env: "SCHOOLGPU_API_KEY"
-    ]
-  ],
-  provider_options: [
-    openrouter: [model: "openai/gpt-4.1-mini"],
-    schoolgpu: [api_key: System.get_env("SCHOOLGPU_API_KEY")]
-  ]
-```
-
-You can declare a runtime failover chain as well. For example, to try a local 3B
-llama model first and fall back to hosted providers:
-
-```elixir
-config :butler, Butler,
+Butler.chat(messages,
   provider: :private_llama,
-  fallback_providers: [:openai, :xai, :internal],
+  fallback_providers: [:openai, :internal],
   providers: [
     private_llama: [
       name: "Private Llama",
@@ -210,10 +170,13 @@ config :butler, Butler,
       default_model: "llama3.2:3b",
       requires_api_key: false
     ]
+  ],
+  provider_options: [
+    private_llama: [model: "llama3.2:3b"],
+    openai: [api_key: System.get_env("OPENAI_API_KEY")]
   ]
+)
 ```
-
-Butler will try the primary provider first, then move through the fallback list on retryable runtime failures such as timeouts, connection failures, rate limits, and 5xx responses.
 
 Stage-specific overrides are also supported:
 
@@ -236,15 +199,7 @@ Butler.extract_intent(messages,
 )
 ```
 
-### Environment
-
-```bash
-export BUTLER_PROVIDER=private_llama
-export BUTLER_API_BASE=http://localhost:8080/v1
-export BUTLER_MODEL=llama3.2:3b
-export OPENAI_API_KEY=...
-export BUTLER_FALLBACK_PROVIDERS=openai,xai,internal
-```
+Butler will try the primary provider first, then move through the fallback list on retryable runtime failures such as timeouts, connection failures, rate limits, and 5xx responses.
 
 ## Built-In Web Search
 
@@ -256,24 +211,7 @@ Current built-in adapter:
 
 - `Butler.WebSearch.Tavily`
 
-Configuration example:
-
-```elixir
-config :butler, Butler,
-  web_search: [
-    adapter: Butler.WebSearch.Tavily,
-    api_key: System.get_env("TAVILY_API_KEY"),
-    max_results: 5
-  ]
-```
-
-Or via environment:
-
-```bash
-export BUTLER_WEB_SEARCH_ADAPTER=tavily
-export TAVILY_API_KEY=...
-export BUTLER_WEB_SEARCH_MAX_RESULTS=5
-```
+Web search configuration falls back to the `BUTLER_WEB_SEARCH_ADAPTER` and `TAVILY_API_KEY` environment variables when not overridden by opts. The host app can also pass config directly when calling `Butler.WebSearch.search/2`.
 
 Once configured, Butler-powered chatbots can use `web_search` for current events,
 external facts, and grounded lookups without each host app having to rebuild the

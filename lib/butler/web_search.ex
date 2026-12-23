@@ -44,11 +44,7 @@ defmodule Butler.WebSearch do
   end
 
   defp resolved_config(opts) do
-    app_config =
-      Application.get_env(:butler, Butler, [])
-      |> Keyword.get(:web_search, [])
-
-    config = Keyword.merge(app_config, opts)
+    config = opts
     adapter = config[:adapter] || adapter_from_env(System.get_env("BUTLER_WEB_SEARCH_ADAPTER"))
 
     %{
