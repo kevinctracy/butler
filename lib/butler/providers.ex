@@ -19,7 +19,7 @@ defmodule Butler.Providers do
       id: :anthropic,
       adapter: Anthropic,
       name: "Anthropic",
-      default_model: "claude-sonnet-4-5",
+      default_model: "claude-sonnet-5-6",
       api_base: nil,
       api_key: nil,
       api_key_env: "ANTHROPIC_API_KEY",

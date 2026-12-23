@@ -3,112 +3,24 @@ defmodule Butler.Config do
 
   @default_provider :internal
 
-  @known_env_vars ~w(
-    BUTLER_PROVIDER
-    BUTLER_MODEL
-    BUTLER_API_BASE
-    BUTLER_FALLBACK_PROVIDERS
-    BUTLER_ALLOW_INTERNAL_FALLBACK
-  )
-
-  @doc """
-  Validates Butler's environment configuration at startup.
-
-  Call this from your application's `start/2` callback to catch misconfigured
-  environment variables before the first chat request. Returns `:ok` on success
-  or raises `ArgumentError` with a descriptive message.
-
-  Checks for:
-  - Unrecognized `BUTLER_*` environment variables (likely typos)
-  - `BUTLER_ALLOW_INTERNAL_FALLBACK` set to an unrecognized value
-  """
-  def validate!(opts \\ []) do
-    check_unknown_butler_env_vars()
-    check_boolean_env_var("BUTLER_ALLOW_INTERNAL_FALLBACK")
-    _ = from_opts(opts)
-    :ok
-  end
-
-  defp check_unknown_butler_env_vars do
-    System.get_env()
-    |> Enum.filter(fn {key, _val} -> String.starts_with?(key, "BUTLER_") end)
-    |> Enum.reject(fn {key, _val} -> key in @known_env_vars end)
-    |> case do
-      [] ->
-        :ok
-
-      unknowns ->
-        names = Enum.map_join(unknowns, ", ", fn {key, _} -> key end)
-
-        raise ArgumentError,
-              "Unknown Butler environment variable(s): #{names}. " <>
-                "Known variables: #{Enum.join(@known_env_vars, ", ")}. " <>
-                "Check for typos."
-    end
-  end
-
-  defp check_boolean_env_var(name) do
-    case System.get_env(name) do
-      nil ->
-        :ok
-
-      value ->
-        downcased = value |> String.trim() |> String.downcase()
-
-        if downcased in ["true", "false", "1", "0", "yes", "no", ""] do
-          :ok
-        else
-          raise ArgumentError,
-                "#{name} has unrecognized value #{inspect(value)}. " <>
-                  "Expected one of: true, false, 1, 0, yes, no."
-        end
-    end
-  end
-
   def from_opts(opts) when is_list(opts) do
-    app_config = Application.get_env(:butler, Butler, [])
-
-    allow_internal_fallback =
-      parse_boolean(
-        bool_override(opts, app_config),
-        true
-      )
+    allow_internal_fallback = parse_boolean(opts[:allow_internal_fallback], true)
 
     preferred_provider =
       present(opts[:provider]) ||
-        present(app_config[:provider]) ||
-        present(System.get_env("BUTLER_PROVIDER")) ||
         default_provider(allow_internal_fallback)
 
-    model_override =
-      present(opts[:model]) ||
-        present(app_config[:model]) ||
-        present(System.get_env("BUTLER_MODEL"))
-
-    api_base_override =
-      present(opts[:api_base]) ||
-        present(app_config[:api_base]) ||
-        present(System.get_env("BUTLER_API_BASE"))
+    model_override = present(opts[:model])
+    api_base_override = present(opts[:api_base])
 
     %{
       preferred_provider: preferred_provider,
       allow_internal_fallback: allow_internal_fallback,
-      fallback_providers:
-        opts[:fallback_providers] ||
-          app_config[:fallback_providers] ||
-          parse_fallback_providers(System.get_env("BUTLER_FALLBACK_PROVIDERS")),
+      fallback_providers: opts[:fallback_providers] || [],
       model_override: model_override,
       api_base_override: api_base_override,
-      provider_options:
-        Keyword.merge(
-          Keyword.get(app_config, :provider_options, []),
-          Keyword.get(opts, :provider_options, [])
-        ),
-      providers:
-        app_config
-        |> Keyword.get(:providers, [])
-        |> merge_provider_overrides(Keyword.get(opts, :providers, [])),
-      app_config: app_config
+      provider_options: Keyword.get(opts, :provider_options, []),
+      providers: normalize_provider_config(Keyword.get(opts, :providers, []))
     }
   end
 
@@ -133,7 +45,7 @@ defmodule Butler.Config do
           config.api_base_override,
           active?
         ),
-      api_key: resolved_api_key(provider_definition, provider_options, config.app_config),
+      api_key: resolved_api_key(provider_definition, provider_options),
       headers: resolved_headers(provider_definition, provider_options),
       request_options: resolved_request_options(provider_definition, provider_options),
       options: provider_options
@@ -159,19 +71,6 @@ defmodule Butler.Config do
   end
 
   def provider_options(_all_options, _provider), do: []
-
-  defp bool_override(opts, app_config) do
-    cond do
-      Keyword.has_key?(opts, :allow_internal_fallback) ->
-        opts[:allow_internal_fallback]
-
-      Keyword.has_key?(app_config, :allow_internal_fallback) ->
-        app_config[:allow_internal_fallback]
-
-      true ->
-        present(System.get_env("BUTLER_ALLOW_INTERNAL_FALLBACK"))
-    end
-  end
 
   defp default_provider(true), do: @default_provider
   defp default_provider(false), do: nil
@@ -220,10 +119,9 @@ defmodule Butler.Config do
     provider_options[:api_base] || provider_definition.api_base
   end
 
-  defp resolved_api_key(provider_definition, provider_options, app_config) do
+  defp resolved_api_key(provider_definition, provider_options) do
     provider_options[:api_key] ||
       provider_definition.api_key ||
-      legacy_api_key(provider_definition.id, app_config) ||
       env_api_key(provider_definition)
   end
 
@@ -238,22 +136,8 @@ defmodule Butler.Config do
     Keyword.merge(definition_options, override_options)
   end
 
-  defp legacy_api_key(:openai, app_config) do
-    app_config[:api_key] || app_config[:openai_api_key]
-  end
-
-  defp legacy_api_key(_provider, _app_config), do: nil
-
   defp env_api_key(%{api_key_env: nil}), do: nil
   defp env_api_key(%{api_key_env: env_name}), do: System.get_env(env_name)
-
-  defp merge_provider_overrides(base, overrides) do
-    base
-    |> normalize_provider_config()
-    |> Map.merge(normalize_provider_config(overrides), fn _provider, current, override ->
-      Keyword.merge(current, override)
-    end)
-  end
 
   defp normalize_provider_config(config) when is_map(config),
     do: normalize_provider_config(Enum.into(config, []))
@@ -284,14 +168,5 @@ defmodule Butler.Config do
     |> String.downcase()
     |> String.replace(~r/[^a-z0-9]+/u, "_")
     |> String.to_atom()
-  end
-
-  defp parse_fallback_providers(nil), do: []
-  defp parse_fallback_providers(""), do: []
-
-  defp parse_fallback_providers(value) when is_binary(value) do
-    value
-    |> String.split(",", trim: true)
-    |> Enum.map(&normalize_provider_id/1)
   end
 end

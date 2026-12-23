@@ -25,35 +25,22 @@ defmodule Butler.Tools.WebSearchTest do
     end
   end
 
-  setup do
-    previous_config = Application.get_env(:butler, Butler)
-
-    Application.put_env(:butler, Butler,
-      web_search: [
-        adapter: FakeAdapter,
-        api_key: "test-key",
-        max_results: 3
-      ]
-    )
-
-    on_exit(fn ->
-      if previous_config do
-        Application.put_env(:butler, Butler, previous_config)
-      else
-        Application.delete_env(:butler, Butler)
-      end
-    end)
-
-    :ok
-  end
+  @web_search_opts [
+    adapter: FakeAdapter,
+    api_key: "test-key",
+    max_results: 3
+  ]
 
   test "reports when web search is configured" do
-    assert Butler.WebSearch.configured?()
+    assert Butler.WebSearch.configured?(@web_search_opts)
   end
 
   test "built-in web search tool returns grounded content and sources" do
     assert {:ok, result} =
-             WebSearch.execute(%{"query" => "2025 elite eight", "max_results" => 2}, %{})
+             WebSearch.execute(
+               %{"query" => "2025 elite eight", "max_results" => 2},
+               %{web_search: @web_search_opts}
+             )
 
     assert result.content =~ "Top grounded answer"
     assert result.content =~ "Example source"

@@ -44,11 +44,7 @@ defmodule Butler.WebSearch do
   end
 
   defp resolved_config(opts) do
-    app_config =
-      Application.get_env(:butler, Butler, [])
-      |> Keyword.get(:web_search, [])
-
-    config = Keyword.merge(app_config, opts)
+    config = opts
     adapter = config[:adapter] || adapter_from_env(System.get_env("BUTLER_WEB_SEARCH_ADAPTER"))
 
     %{
@@ -56,7 +52,7 @@ defmodule Butler.WebSearch do
       api_key: config[:api_key] || env_api_key(adapter),
       api_base: config[:api_base],
       max_results:
-        config[:max_results] || env_integer("BUTLER_WEB_SEARCH_MAX_RESULTS") ||
+        config[:max_results] || env_integer(System.get_env("BUTLER_WEB_SEARCH_MAX_RESULTS")) ||
           @default_max_results,
       topic: config[:topic] || System.get_env("BUTLER_WEB_SEARCH_TOPIC"),
       search_depth: config[:search_depth] || System.get_env("BUTLER_WEB_SEARCH_DEPTH"),

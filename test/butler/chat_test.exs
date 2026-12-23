@@ -658,15 +658,6 @@ defmodule Butler.ChatTest do
 
       "create_tournament", %{"organization_id" => 42, "name" => "World Cup Groups"}, _context ->
         {:ok, %{tournament_id: 99, content: "Tournament created"}}
-
-      "create_tournament",
-      %{
-        "organization_id" => 42,
-        "name" => "World Cup Groups",
-        "format_type" => "pools_to_bracket"
-      },
-      _context ->
-        {:ok, %{tournament_id: 99, content: "Tournament created"}}
     end
 
     assert {:ok, response} =
@@ -689,5 +680,36 @@ defmodule Butler.ChatTest do
     assert length(response.steps) == 2
     assert Enum.map(response.steps, & &1.tool) == ["list_organizations", "create_tournament"]
     assert Enum.at(response.steps, 1).result["tournament_id"] == 99
+  end
+
+  test "keeps nil, booleans and structs intact in tool step results" do
+    execute_tool = fn
+      "list_organizations", _arguments, _context ->
+        {:ok, %{organizations: [], archived_at: nil, active: true, starts_on: ~D[2026-12-22]}}
+
+      "create_tournament", _arguments, _context ->
+        {:ok, %{tournament_id: 99}}
+    end
+
+    assert {:ok, response} =
+             Chat.chat(
+               [%{role: :user, content: "Create the world cup groups under Nightfall"}],
+               provider: :multi_step,
+               tools: [ListOrganizationsTool, CreateTournamentTool],
+               execute_tool: execute_tool,
+               providers: [
+                 multi_step: [
+                   name: "Multi Step",
+                   adapter: MultiStepProvider,
+                   requires_api_key: false,
+                   requires_model: false
+                 ]
+               ]
+             )
+
+    assert %{result: result} = Enum.find(response.steps, &(&1.tool == "list_organizations"))
+    assert result["archived_at"] == nil
+    assert result["active"] == true
+    assert %{"year" => 2026, "month" => 12, "day" => 22} = result["starts_on"]
   end
 end

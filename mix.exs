@@ -28,7 +28,7 @@ defmodule Butler.MixProject do
 
   defp deps do
     [
-      {:req, "~> 0.5"},
+      {:req, "~> 0.7"},
       {:jason, "~> 1.4"}
     ]
   end
