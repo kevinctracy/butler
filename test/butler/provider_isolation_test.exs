@@ -70,8 +70,8 @@ defmodule Butler.ProviderIsolationTest do
         context: %{failing: [:primary]}
       )
 
-    assert {:error, message} = Chat.chat(@messages, opts)
-    assert message =~ "API key"
+    # The reason the primary failed, not that the fallback was never set up.
+    assert {:error, :timeout} = Chat.chat(@messages, opts)
     refute_received {:called, :backup, _model, _settings}
   end
 

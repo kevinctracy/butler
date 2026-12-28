@@ -122,11 +122,60 @@ defmodule Butler.HoldWritesTest do
   end
 
   test "never passes a tool outside the catalog to the executor" do
-    response = chat([calls([{"delete_everything", %{}}])])
+    response =
+      chat([
+        calls([{"delete_everything", %{}}]),
+        %{assistant_message: "I cannot do that.", tool_calls: []}
+      ])
 
     assert [%{status: :error, error: "Unknown tool" <> _rest}] = response.steps
+    assert response.content == "I cannot do that."
     assert response.pending_tool_calls == []
     refute_received {:executed, _name, _arguments}
+  end
+
+  test "does not hold a write with invalid arguments" do
+    tool = %{
+      name: "archive_project",
+      description: "Archive a project",
+      scope: :write,
+      input_schema: %{type: "object", properties: %{id: %{type: "integer"}}, required: ["id"]}
+    }
+
+    response =
+      chat(
+        [
+          calls([{"archive_project", %{}}]),
+          calls([{"archive_project", %{"id" => "7"}}])
+        ],
+        tools: [tool]
+      )
+
+    assert [%{status: :error, error: "Invalid arguments: id is required"}] = response.steps
+
+    # What the user approves is what will run, so it has already been converted.
+    assert [%{name: "archive_project", arguments: %{"id" => 7}}] = response.pending_tool_calls
+  end
+
+  test "shows a text-only model its own earlier calls and lets it retry" do
+    response =
+      chat([
+        calls([{"list_project", %{"page" => 2}}]),
+        calls([{"list_projects", %{"page" => 2}}]),
+        %{assistant_message: "Here they are.", tool_calls: []}
+      ])
+
+    assert response.content == "Here they are."
+    assert Enum.map(response.steps, & &1.status) == [:error, :ok]
+
+    assert_received {:model_called, [_user], _instructions}
+    assert_received {:model_called, [_user, call, result], _instructions}
+
+    assert %{"tool_calls" => [%{"name" => "list_project", "arguments" => %{"page" => 2}}]} =
+             Jason.decode!(call.content)
+
+    assert %{role: :tool, content: content} = result
+    assert content =~ "Available tools: list_projects, archive_project"
   end
 
   test "tells the model to call writes directly rather than ask first" do

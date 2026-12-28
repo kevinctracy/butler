@@ -40,6 +40,39 @@ defmodule Butler.Tools do
     Enum.find(catalog(tools), &(&1.name == normalized_name))
   end
 
+  @doc false
+  # Looks a name up in a catalog that is already normalized. The name comes from a
+  # model, so it is compared as is.
+  def find(catalog, name), do: Enum.find(catalog, &(&1.name == name))
+
+  @doc """
+  Whether a tool only reads. A tool that does not say so is treated as a write.
+  """
+  def read?(%{scope: scope}), do: scope in [:read, "read"]
+
+  @doc """
+  The tool as provider tool APIs expect it: a name, a description and a JSON schema
+  for an object. Adapters with native tool calling use this.
+  """
+  def function_spec(%{name: name, description: description, input_schema: schema}) do
+    case schema do
+      nil ->
+        %{name: name, description: description, input_schema: %{type: "object", properties: %{}}}
+
+      schema ->
+        if to_string(schema["type"] || schema[:type]) == "object" do
+          %{name: name, description: description, input_schema: schema}
+        else
+          # Not an object schema, so it can only be shown to the model as text.
+          %{
+            name: name,
+            description: "#{description}\nArguments: #{Jason.encode!(schema)}",
+            input_schema: %{type: "object"}
+          }
+        end
+    end
+  end
+
   defp normalize_definition(tool) do
     %{
       name: tool_name(tool),
