@@ -1,7 +1,17 @@
 defmodule Butler.Config do
   @moduledoc false
 
+  alias Butler.Providers.HTTPHelpers
+
   @default_provider :internal
+  @shared_option_keys [
+    :api_key,
+    :api_base,
+    :model,
+    :headers,
+    :request_options,
+    :tool_calling
+  ]
 
   def from_opts(opts) when is_list(opts) do
     allow_internal_fallback = parse_boolean(opts[:allow_internal_fallback], true)
@@ -27,7 +37,15 @@ defmodule Butler.Config do
   def provider_settings(config, provider_definition, opts \\ []) do
     provider = provider_definition.id
     active? = Keyword.get(opts, :active?, provider == opts[:preferred_provider])
-    provider_options = provider_options(config.provider_options, provider)
+
+    provider_options =
+      if active? do
+        provider_options(config.provider_options, provider)
+      else
+        config.provider_options
+        |> drop_shared_provider_options()
+        |> provider_options(provider)
+      end
 
     %{
       provider: provider,
@@ -48,6 +66,8 @@ defmodule Butler.Config do
       api_key: resolved_api_key(provider_definition, provider_options),
       headers: resolved_headers(provider_definition, provider_options),
       request_options: resolved_request_options(provider_definition, provider_options),
+      tool_calling:
+        provider_options[:tool_calling] || provider_definition[:tool_calling] || :text,
       options: provider_options
     }
   end
@@ -55,7 +75,7 @@ defmodule Butler.Config do
   def provider_options(all_options, provider) when is_list(all_options) and is_atom(provider) do
     direct_options =
       if Keyword.keyword?(all_options) do
-        Keyword.take(all_options, [:api_key, :api_base, :model, :headers, :request_options])
+        Keyword.take(all_options, @shared_option_keys)
       else
         []
       end
@@ -71,6 +91,20 @@ defmodule Butler.Config do
   end
 
   def provider_options(_all_options, _provider), do: []
+
+  @doc """
+  Removes options that are not nested under a provider id.
+
+  Those describe the provider chosen by the caller, so they must not follow the
+  request to a different one.
+  """
+  def drop_shared_provider_options(all_options) do
+    if Keyword.keyword?(all_options) do
+      Keyword.drop(all_options, @shared_option_keys)
+    else
+      all_options
+    end
+  end
 
   defp default_provider(true), do: @default_provider
   defp default_provider(false), do: nil
@@ -126,7 +160,7 @@ defmodule Butler.Config do
   end
 
   defp resolved_headers(provider_definition, provider_options) do
-    Keyword.merge(provider_definition.headers || [], provider_options[:headers] || [])
+    HTTPHelpers.merge_headers(provider_definition.headers || [], provider_options[:headers] || [])
   end
 
   defp resolved_request_options(provider_definition, provider_options) do

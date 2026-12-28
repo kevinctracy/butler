@@ -7,6 +7,7 @@ defmodule Butler.Providers.OpenAICompatible do
   """
 
   alias Butler.Providers.HTTPHelpers
+  alias Butler.Tools
 
   @behaviour Butler.Providers.Provider
 
@@ -15,48 +16,40 @@ defmodule Butler.Providers.OpenAICompatible do
 
   @impl true
   def capabilities do
-    %{tools: false, streaming: false, reasoning: true}
+    %{tools: true, native_tools: true, streaming: false, reasoning: true}
   end
 
   @impl true
   def chat(messages, %{provider: provider, provider_settings: settings} = context) do
-    if provider_requires_api_key?(provider) and blank?(settings.api_key) do
+    if provider_requires_api_key?(provider) and HTTPHelpers.blank?(settings.api_key) do
       {:error, :missing_api_key}
     else
-      request_body =
+      body =
         %{
           model: context[:model] || settings.model,
-          messages: serialize_messages(messages, context[:instructions])
+          messages: serialize_messages(messages, context[:instructions]),
+          tools: tools(context)
         }
-        |> Enum.reject(fn {_key, value} -> is_nil(value) end)
-        |> Map.new()
+        |> Map.reject(fn {_key, value} -> is_nil(value) end)
 
-      url =
-        String.trim_trailing(settings.api_base || "", "/") <>
-          "/chat/completions"
+      url = String.trim_trailing(settings.api_base || "", "/") <> "/chat/completions"
 
-      request_options =
-        settings.request_options
-        |> Keyword.merge(
-          url: url,
-          headers: authorization_headers(settings),
-          json: request_body
-        )
+      with {:ok, response} <-
+             HTTPHelpers.post_json(url, authorization(settings), body, settings) do
+        {message, finish_reason} = first_choice(response)
+        tool_calls = tool_calls(message)
 
-      case Req.post(request_options) do
-        {:ok, %Req.Response{status: status, body: body}} when status in 200..299 ->
+        if tool_calls != [] and finish_reason == "length" do
+          {:error, :incomplete_tool_call}
+        else
           {:ok,
            %{
-             content: extract_output_text(body),
-             usage: body["usage"],
+             content: message |> text() |> HTTPHelpers.reply_text(tool_calls),
+             tool_calls: tool_calls,
+             usage: response["usage"],
              mode: :live
            }}
-
-        {:ok, %Req.Response{status: status, body: body}} ->
-          {:error, classify_http_error(status, body)}
-
-        {:error, exception} ->
-          {:error, classify_request_error(exception)}
+        end
       end
     end
   end
@@ -64,21 +57,21 @@ defmodule Butler.Providers.OpenAICompatible do
   @impl true
   def status(settings, definition) do
     cond do
-      definition.requires_api_key and blank?(settings.api_key) ->
+      definition.requires_api_key and HTTPHelpers.blank?(settings.api_key) ->
         %{
           code: :missing_api_key,
           message: missing_api_key_message(definition),
           ready?: false
         }
 
-      blank?(settings.model) ->
+      HTTPHelpers.blank?(settings.model) ->
         %{
           code: :missing_model,
           message: "Set a model for #{definition.name} to enable it.",
           ready?: false
         }
 
-      blank?(settings.api_base) ->
+      HTTPHelpers.blank?(settings.api_base) ->
         %{
           code: :missing_api_base,
           message: "Set an API base for #{definition.name} to enable it.",
@@ -90,73 +83,91 @@ defmodule Butler.Providers.OpenAICompatible do
     end
   end
 
+  defp tools(%{tool_calling: :native, tools: [_ | _] = tools}) do
+    Enum.map(tools, fn tool ->
+      spec = Tools.function_spec(tool)
+
+      %{
+        type: "function",
+        function: %{
+          name: spec.name,
+          description: spec.description,
+          parameters: spec.input_schema
+        }
+      }
+    end)
+  end
+
+  defp tools(_context), do: nil
+
   defp serialize_messages(messages, instructions) do
     instruction_messages =
-      case blank?(instructions) do
-        true -> []
-        false -> [%{role: "system", content: instructions}]
-      end
+      if HTTPHelpers.blank?(instructions),
+        do: [],
+        else: [%{role: "system", content: instructions}]
 
     instruction_messages ++ Enum.map(messages, &serialize_message/1)
+  end
+
+  defp serialize_message(%{tool_call_id: id} = message) when is_binary(id) do
+    %{role: "tool", tool_call_id: id, content: message[:content] || ""}
+  end
+
+  defp serialize_message(%{tool_calls: [_ | _] = tool_calls} = message) do
+    %{
+      role: "assistant",
+      content: message[:content] || "",
+      tool_calls:
+        Enum.map(tool_calls, fn call ->
+          %{
+            id: call.id,
+            type: "function",
+            function: %{name: call.name, arguments: Jason.encode!(call.arguments)}
+          }
+        end)
+    }
   end
 
   defp serialize_message(message) do
     case message[:role] do
       role when role in [:tool, "tool"] ->
-        %{
-          role: "system",
-          content: render_tool_message(message)
-        }
+        %{role: "user", content: HTTPHelpers.render_tool_message(message)}
 
       role ->
-        %{
-          role: role |> to_string(),
-          content: message[:content] || ""
-        }
+        %{role: to_string(role), content: message[:content] || ""}
     end
   end
 
-  defp render_tool_message(message) do
-    """
-    Tool result for #{message[:name] || "unknown_tool"}:
-    #{message[:content] || ""}
-    """
-  end
-
-  defp authorization_headers(settings) do
-    auth_headers =
-      if blank?(settings.api_key), do: [], else: [{"authorization", "Bearer #{settings.api_key}"}]
-
-    Keyword.merge(auth_headers, settings.headers || [])
+  defp authorization(settings) do
+    if HTTPHelpers.blank?(settings.api_key),
+      do: [],
+      else: [{"authorization", "Bearer #{settings.api_key}"}]
   end
 
   defp provider_requires_api_key?(%{requires_api_key: false}), do: false
   defp provider_requires_api_key?(_provider), do: true
 
-  defp extract_output_text(%{"choices" => [%{"message" => %{"content" => content}} | _rest]})
-       when is_binary(content) and content != "",
-       do: content
+  defp first_choice(%{"choices" => [%{"message" => %{} = message} = choice | _rest]}),
+    do: {message, choice["finish_reason"]}
 
-  defp extract_output_text(%{"choices" => [%{"message" => %{"content" => content}} | _rest]})
-       when is_list(content) do
-    content
-    |> Enum.flat_map(fn
-      %{"type" => "text", "text" => text} when is_binary(text) and text != "" -> [text]
-      %{"text" => text} when is_binary(text) and text != "" -> [text]
-      _part -> []
-    end)
+  defp first_choice(_response), do: {%{}, nil}
+
+  defp text(%{"content" => content}) when is_binary(content), do: content
+
+  defp text(%{"content" => parts}) when is_list(parts) do
+    for(%{"text" => text} when is_binary(text) and text != "" <- parts, do: text)
     |> Enum.join("\n\n")
-    |> case do
-      "" -> "The provider returned an empty response."
-      text -> text
+  end
+
+  defp text(_message), do: ""
+
+  defp tool_calls(%{"tool_calls" => tool_calls}) when is_list(tool_calls) do
+    for %{"function" => %{"name" => name} = function} = tool_call <- tool_calls do
+      %{id: tool_call["id"], name: name, arguments: function["arguments"]}
     end
   end
 
-  defp extract_output_text(_body), do: "The provider returned an empty response."
-
-  defp classify_http_error(status, body), do: HTTPHelpers.classify_http_error(status, body)
-  defp classify_request_error(exception), do: HTTPHelpers.classify_request_error(exception)
-  defp blank?(value), do: HTTPHelpers.blank?(value)
+  defp tool_calls(_message), do: []
 
   defp missing_api_key_message(%{api_key_env: nil, name: name}) do
     "Set an API key for #{name} to enable it."

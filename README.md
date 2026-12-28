@@ -8,6 +8,8 @@ Butler owns:
 - staged model interaction contracts
 - host tool normalization
 - reusable shared tools such as `web_search`
+- native tool calling, with a JSON protocol for local models that lack it
+- checking tool arguments against their schemas
 - a clean boundary between model output and host-executed workflows
 
 Butler does not own:
@@ -40,15 +42,16 @@ Core modules:
 - `Butler.Tools`
 - `Butler.Tool`
 - `Butler.Tools.WebSearch`
+- `Butler.Telemetry`
 
 Roadmap and staged-runtime tasks live in [docs/butler-roadmap.md](docs/butler-roadmap.md) and [docs/chat_todo.md](docs/chat_todo.md).
 
 ## Usage
 
 ```bash
-cd /Volumes/projects/schoolprojets/butler
 mix deps.get
 mix test
+mix test --only live   # calls real models, for each API key in the environment
 ```
 
 Planning-only example:
@@ -81,7 +84,8 @@ Butler.chat(messages,
 
 That call gives Butler a tool catalog and returns the next suggested tool call or
 assistant response. It does not execute host workflows unless you provide an
-`execute_tool` callback.
+`execute_tool` callback. Add `hold_writes: true` to have Butler return any tool that is
+not `scope: :read` in `pending_tool_calls` for the user to approve, instead of running it.
 
 Runnable tool-loop example:
 
@@ -201,7 +205,7 @@ Butler.extract_intent(messages,
 )
 ```
 
-Butler will try the primary provider first, then move through the fallback list on retryable runtime failures such as timeouts, connection failures, rate limits, and 5xx responses.
+Butler will try the primary provider first, then move through the fallback list on retryable runtime failures such as timeouts, connection failures, rate limits, retired models (404), and 5xx responses.
 
 ## Built-In Web Search
 
