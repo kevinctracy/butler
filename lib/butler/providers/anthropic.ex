@@ -115,7 +115,7 @@ defmodule Butler.Providers.Anthropic do
   defp serialize_message(message) do
     case message[:role] do
       role when role in [:tool, "tool"] ->
-        %{role: "user", content: render_tool_message(message)}
+        %{role: "user", content: HTTPHelpers.render_tool_message(message)}
 
       role when role in [:assistant, "assistant"] ->
         %{role: "assistant", content: message[:content] || ""}
@@ -123,13 +123,6 @@ defmodule Butler.Providers.Anthropic do
       _role ->
         %{role: "user", content: message[:content] || ""}
     end
-  end
-
-  defp render_tool_message(message) do
-    """
-    Tool result for #{message[:name] || "unknown_tool"}:
-    #{message[:content] || ""}
-    """
   end
 
   defp extract_output_text(%{"content" => content}) when is_list(content) do

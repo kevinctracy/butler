@@ -104,8 +104,8 @@ defmodule Butler.Providers.OpenAICompatible do
     case message[:role] do
       role when role in [:tool, "tool"] ->
         %{
-          role: "system",
-          content: render_tool_message(message)
+          role: "user",
+          content: HTTPHelpers.render_tool_message(message)
         }
 
       role ->
@@ -114,13 +114,6 @@ defmodule Butler.Providers.OpenAICompatible do
           content: message[:content] || ""
         }
     end
-  end
-
-  defp render_tool_message(message) do
-    """
-    Tool result for #{message[:name] || "unknown_tool"}:
-    #{message[:content] || ""}
-    """
   end
 
   defp authorization_headers(settings) do

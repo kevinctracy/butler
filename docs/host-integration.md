@@ -12,7 +12,7 @@ matters if it goes wrong:
 | Calls the provider and falls back to the next one | Holds API keys and picks providers |
 | Describes your tools to the model | Decides which tools this user may see |
 | Parses the model's tool calls | Authorizes and executes them |
-| Loops until the model is finished | Confirms writes with the user |
+| Holds write tools until they are approved | Asks the user to approve them |
 | Extracts an intent and parameters | Stores conversations and renders the UI |
 
 ## 1. Add the dependency
@@ -65,10 +65,11 @@ Three rules prevent most configuration bugs:
 - **Set `allow_internal_fallback: false`.** The default is `true`, which means a
   missing API key silently swaps in Butler's offline `:internal` provider. It also
   does so *before* trying `fallback_providers`, so your real fallback never runs.
-- **Nest `model` and `api_key` under the provider's name.** A top-level `model:` or
-  `api_base:`, or an un-nested `provider_options: [api_key: ...]`, is applied to
-  every provider in the chain. Your fallback would be called with the primary's
-  model name, URL or key.
+- **Give every provider its own `model` and `api_key`, nested under its name.** A
+  top-level `model:` or `api_base:`, or an un-nested `provider_options: [api_key: ...]`,
+  applies only to the primary provider. Fallbacks use what is nested under their own
+  name, then the key variable and default model in the table below. A fallback that
+  still has no key or model is skipped.
 - **Name the model yourself.** Providers retire models, and a retired model returns a
   404, which Butler does not treat as a reason to fall back.
 
@@ -195,25 +196,25 @@ defmodule MyApp.Assistant do
       butler_opts() ++
         [
           tools: tools,
+          hold_writes: true,
           instructions: instructions(),
           execute_tool: fn name, arguments, _exec_context ->
-            execute_tool(scope, tools, name, arguments, confirmed?: false)
+            execute_tool(scope, tools, name, arguments)
           end
         ]
 
     case Butler.chat(history ++ [%{role: :user, content: prompt}], opts) do
       {:ok, response} ->
-        {:ok,
-         %{content: response.content, pending: pending_write(response), steps: response.steps}}
+        {:ok, Map.take(response, [:content, :steps, :pending_tool_calls])}
 
       {:error, reason} ->
         {:error, Butler.Chat.format_error(reason)}
     end
   end
 
-  @doc "Runs a write the user has approved in the UI."
-  def confirm(scope, %{tool: name, arguments: arguments}) do
-    execute_tool(scope, tools_for(scope), name, arguments, confirmed?: true)
+  @doc "Runs one pending tool call that the user has approved in the UI."
+  def approve(scope, %{name: name, arguments: arguments}) do
+    execute_tool(scope, tools_for(scope), name, arguments)
   end
 
   # Decide here which tools this user gets, by role, plan or page.
@@ -225,30 +226,15 @@ defmodule MyApp.Assistant do
     end
   end
 
-  # Butler passes along whatever tool name the model produced, so look it up in
-  # the list this user is allowed to use rather than trusting it.
-  defp execute_tool(scope, tools, name, arguments, confirmed?: confirmed?) do
+  # Look the tool up in the list this user is allowed to use. Permissions may have
+  # changed between the reply and the approval.
+  defp execute_tool(scope, tools, name, arguments) do
     case Butler.Tools.lookup(tools, name) do
       nil ->
         {:error, "Unknown tool #{inspect(name)}"}
 
-      # Anything not marked `:read` needs approval, so a missing scope is safe.
-      %{scope: tool_scope} when tool_scope != :read and not confirmed? ->
-        {:error, :confirmation_required}
-
       %{module: module} ->
         module.execute(arguments, %{scope: scope, web_search: web_search_opts()})
-    end
-  end
-
-  # A blocked write ends the loop and is recorded as the last step.
-  defp pending_write(%{steps: steps}) do
-    case List.last(steps) do
-      %{status: :error, error: "confirmation_required"} = step ->
-        Map.take(step, [:tool, :arguments])
-
-      _step ->
-        nil
     end
   end
 
@@ -276,19 +262,24 @@ defmodule MyApp.Assistant do
 end
 ```
 
-### Confirmation is your job
+### Approving writes
 
-Butler's prompt asks the model to describe a write and wait for approval first. That
-is an instruction, not a guarantee. If the model calls a write tool straight away,
-Butler runs it, and the `requires_confirmation` flag is not included in the response.
+**Set `hold_writes: true`.** It is off by default, and without it Butler only *asks* the
+model to confirm first. A model that skips that step gets its write executed.
 
-The gate in `execute_tool` above is what protects the user. When `reply/3` returns a
-`pending` write, show the user the tool and its arguments, and call `confirm/2` only
-when they approve. Keep the pending write on the server, for example in LiveView
-assigns. Do not round-trip it through the browser, where it could be edited.
+With it on, Butler runs read tools as usual and stops at the first tool that is not
+marked `scope: :read`. A tool with no scope counts as a write. That call and any after
+it come back in `pending_tool_calls`, each with its `name`, `arguments` and `scope`.
+Tool names outside your catalog never reach your executor.
 
-`confirm/2` does not go back to the model, so your authorization checks have to live
-in the functions your tools call.
+Show the user each pending call and its arguments, and run `approve/2` on them in order
+once they agree. Keep the calls on the server, for example in LiveView assigns. Do not
+round-trip them through the browser, where they could be edited.
+
+`approve/2` does not go back to the model, so your authorization checks have to live in
+the functions your tools call. To let the model carry on afterwards, call `reply/3`
+again with the outcome in `history`, as
+`%{role: :tool, name: "archive_project", content: "Archived project 7"}`.
 
 ### What `Butler.chat/2` returns
 
@@ -299,8 +290,10 @@ atom or tuple, so pass it through `Butler.Chat.format_error/1` before showing it
 | --- | --- |
 | `content` | Text to show the user |
 | `steps` | Tools that ran: `%{tool, arguments, status, result}`, or `error` in place of `result` |
+| `pending_tool_calls` | Calls waiting for approval. Always `[]` unless `hold_writes` is on |
 | `warning` | Fallbacks, failed tools or the step limit. Log it; do not show it to users |
 | `confidence` | The model's own estimate from 0.0 to 1.0, or `nil` |
+| `requires_confirmation` | The model says it is asking permission. A hint, not a safeguard |
 | `provider`, `provider_name`, `model` | What actually answered |
 | `usage` | Token counts as the provider reported them. Key names differ by provider |
 | `tool_calls` | Calls the model asked for last, including any that were not run |
@@ -314,12 +307,17 @@ like success. Check the last step's `status`.
 
 | Option | Default | Notes |
 | --- | --- | --- |
+| `hold_writes` | `false` | Return write calls for approval instead of running them |
 | `max_steps` | `6` | Most tool calls allowed in one reply |
 | `context` | `%{}` | Passed to your executor as `exec_context.context`. **The model never sees it.** Put facts it needs in `instructions` |
 | `surface` | `nil` | A label for where the chat lives, passed to your executor |
 
 Put system text in `instructions`, not in a `:system` message: the Anthropic adapter
 drops `:system` messages.
+
+Tool results are sent to the model as data, never with the authority of your
+instructions. That makes it harder for a web page or a user's text to steer the model,
+but not impossible, so keep `hold_writes` on for anything that changes data.
 
 ## 5. Call it from the UI
 
@@ -337,7 +335,8 @@ def handle_event("send", %{"prompt" => prompt}, socket) do
 end
 
 def handle_async(:reply, {:ok, {:ok, reply}}, socket) do
-  {:noreply, assign(socket, thinking?: false, answer: reply.content, pending: reply.pending)}
+  {:noreply,
+   assign(socket, thinking?: false, answer: reply.content, pending: reply.pending_tool_calls)}
 end
 
 def handle_async(:reply, {:ok, {:error, message}}, socket) do
@@ -395,7 +394,8 @@ The result has `intent`, `parameters`, `missing_parameters`, `confidence`,
 Butler does not check the intent against your list, so always keep a catch-all clause.
 
 To use a cheaper model for this stage only, pass `extract_provider:` and
-`extract_model:`. The `:internal` provider cannot extract intents and always returns
+`extract_model:`. A different provider needs its own settings under `provider_options`,
+although a top-level `api_base:` still applies to it. The `:internal` provider cannot extract intents and always returns
 an error.
 
 ## 7. Web search (optional)
@@ -479,14 +479,16 @@ defmodule MyApp.AssistantTest do
     assert [%{tool: "list_projects", status: :ok}] = reply.steps
   end
 
-  test "holds a write until the user confirms it" do
+  test "holds a write until the user approves it" do
     ScriptedProvider.script([
       ~s({"tool_calls": [{"name": "archive_project", "arguments": {"project_id": 7}}]})
     ])
 
-    assert {:ok, %{pending: pending}} = Assistant.reply(@scope, "Archive project 7")
-    assert pending == %{tool: "archive_project", arguments: %{"project_id" => 7}}
-    assert {:ok, %{archived: 7}} = Assistant.confirm(@scope, pending)
+    assert {:ok, %{steps: [], pending_tool_calls: [pending]}} =
+             Assistant.reply(@scope, "Archive project 7")
+
+    assert %{name: "archive_project", arguments: %{"project_id" => 7}} = pending
+    assert {:ok, %{archived: 7}} = Assistant.approve(@scope, pending)
   end
 
   test "rejects a tool the user was not given" do
@@ -494,7 +496,7 @@ defmodule MyApp.AssistantTest do
       ~s({"tool_calls": [{"name": "delete_everything", "arguments": {}}]})
     ])
 
-    assert {:ok, %{pending: nil, steps: [step]}} = Assistant.reply(@scope, "Delete it all")
+    assert {:ok, %{steps: [step]}} = Assistant.reply(@scope, "Delete it all")
     assert %{status: :error, error: "Unknown tool" <> _rest} = step
   end
 end
@@ -519,7 +521,7 @@ and leave that line uncommitted:
 
 - [ ] `allow_internal_fallback: false`, and every provider in the chain has its own key and model
 - [ ] The executor looks tools up in the list this user is allowed to use
-- [ ] Write tools cannot run without the user's approval
+- [ ] `hold_writes: true` is set, and every read tool is marked `scope: :read`
 - [ ] Functions called by tools check permissions themselves
 - [ ] Failed steps are handled, and `warning` is logged
 - [ ] Tool results contain only data you are willing to send to the provider
@@ -530,7 +532,8 @@ and leave that line uncommitted:
 | --- | --- |
 | Replies mention "Butler's internal planning provider" | The provider's key is missing and `allow_internal_fallback` is on |
 | `"No AI provider is configured for Butler."` | `provider` is unset or misspelled |
-| The fallback provider fails with an unknown model | `model:` is set at the top level instead of under `provider_options` |
+| The fallback provider is skipped | It has no key or model of its own under `provider_options` |
+| A read tool waits for approval | It is missing `scope: :read` |
 | Errors about a model that used to work | The provider retired it. Set a current one |
 | `"The model returned an invalid tool plan."` | The model did not return clean JSON. Offer fewer tools or use a stronger model |
 | The assistant says it did something, but nothing changed | A tool failed. Check `response.steps` and `response.warning` |

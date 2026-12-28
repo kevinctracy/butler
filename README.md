@@ -81,7 +81,8 @@ Butler.chat(messages,
 
 That call gives Butler a tool catalog and returns the next suggested tool call or
 assistant response. It does not execute host workflows unless you provide an
-`execute_tool` callback.
+`execute_tool` callback. Add `hold_writes: true` to have Butler return any tool that is
+not `scope: :read` in `pending_tool_calls` for the user to approve, instead of running it.
 
 Runnable tool-loop example:
 
