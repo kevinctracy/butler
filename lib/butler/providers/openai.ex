@@ -15,7 +15,7 @@ defmodule Butler.Providers.OpenAI do
 
   @impl true
   def capabilities do
-    %{tools: true, streaming: true, reasoning: true}
+    %{tools: true, streaming: false, reasoning: true}
   end
 
   @impl true

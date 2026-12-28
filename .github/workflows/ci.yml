@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: test (Elixir ${{ matrix.elixir }}, OTP ${{ matrix.otp }})
+    runs-on: ubuntu-24.04
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # What Butler is developed on. Also runs the checks that only need one version.
+          - elixir: "1.20.5"
+            otp: "29"
+            lint: true
+          # The oldest version mix.exs promises to support.
+          - elixir: "1.15.8"
+            otp: "26"
+
+    env:
+      MIX_ENV: test
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: erlef/setup-beam@v1
+        with:
+          elixir-version: ${{ matrix.elixir }}
+          otp-version: ${{ matrix.otp }}
+
+      # mix.lock is not committed, so this resolves the newest allowed versions.
+      - run: mix deps.get
+      - run: mix compile --warnings-as-errors
+      - run: mix test
+
+      - if: matrix.lint
+        run: mix format --check-formatted
+
+      # Fails when the newest allowed dependencies have a known vulnerability.
+      - if: matrix.lint
+        run: mix hex.audit
