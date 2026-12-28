@@ -1,8 +1,17 @@
 defmodule Butler.Config do
   @moduledoc false
 
+  alias Butler.Providers.HTTPHelpers
+
   @default_provider :internal
-  @shared_option_keys [:api_key, :api_base, :model, :headers, :request_options]
+  @shared_option_keys [
+    :api_key,
+    :api_base,
+    :model,
+    :headers,
+    :request_options,
+    :tool_calling
+  ]
 
   def from_opts(opts) when is_list(opts) do
     allow_internal_fallback = parse_boolean(opts[:allow_internal_fallback], true)
@@ -57,6 +66,8 @@ defmodule Butler.Config do
       api_key: resolved_api_key(provider_definition, provider_options),
       headers: resolved_headers(provider_definition, provider_options),
       request_options: resolved_request_options(provider_definition, provider_options),
+      tool_calling:
+        provider_options[:tool_calling] || provider_definition[:tool_calling] || :text,
       options: provider_options
     }
   end
@@ -149,7 +160,7 @@ defmodule Butler.Config do
   end
 
   defp resolved_headers(provider_definition, provider_options) do
-    Keyword.merge(provider_definition.headers || [], provider_options[:headers] || [])
+    HTTPHelpers.merge_headers(provider_definition.headers || [], provider_options[:headers] || [])
   end
 
   defp resolved_request_options(provider_definition, provider_options) do

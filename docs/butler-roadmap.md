@@ -62,22 +62,22 @@ This is the preferred path for smaller and cheaper models.
 - [x] Add a host-facing tool execution contract
 - [x] Add preview/confirm workflow support at the host layer
 - [ ] Add a documented host workflow registration contract
-- [ ] Add confirmation policy helpers in Butler core
+- [x] Add confirmation policy helpers in Butler core (`hold_writes`)
 
 ### Phase 3: Provider Expansion
 
 - [x] Add OpenAI adapter
 - [x] Add OpenAI-compatible adapter family
 - [x] Add xAI through OpenAI-compatible config
-- [ ] Add Anthropic adapter
-- [ ] Add provider contract tests across all adapters
+- [x] Add Anthropic adapter
+- [x] Add provider contract tests across all adapters
 - [ ] Add provider capability metadata for JSON reliability and cost tier
 
 ### Phase 4: Runtime Maturity
 
 - [ ] Add decision-stage schema and parser
 - [ ] Add structured response-generation helpers
-- [ ] Add telemetry hooks for host apps
+- [x] Add telemetry hooks for host apps
 - [ ] Add explicit timeout and retry controls
 - [ ] Add stage-by-stage debug payload contracts
 - [ ] Add confidence-driven escalation rules
@@ -85,6 +85,6 @@ This is the preferred path for smaller and cheaper models.
 ### Phase 5: Advanced Mode
 
 - [ ] Keep the freeform multi-step tool loop as an optional advanced mode
-- [ ] Add native provider tool-calling support where it improves reliability
+- [x] Add native provider tool-calling support where it improves reliability
 - [ ] Add streaming event shapes
 - [ ] Add resumable session support if a host app needs it

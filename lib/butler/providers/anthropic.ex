@@ -2,14 +2,12 @@ defmodule Butler.Providers.Anthropic do
   @moduledoc """
   Anthropic Messages API adapter for Butler.
 
-  Sends normalized Butler messages to `/messages` and returns the extracted
-  text output plus usage metadata.
-
   Requires an `ANTHROPIC_API_KEY` environment variable or an `api_key` in
   provider options. The `anthropic-version` header is set automatically.
   """
 
   alias Butler.Providers.HTTPHelpers
+  alias Butler.Tools
 
   @behaviour Butler.Providers.Provider
 
@@ -18,98 +16,126 @@ defmodule Butler.Providers.Anthropic do
   @default_model "claude-sonnet-5-6"
 
   # Current Claude models always think, and thinking counts toward `max_tokens`.
-  # The response is not streamed, so no bytes arrive until the model finishes;
-  # Req's 15s default receive timeout is too short for that.
   @default_max_tokens 16_000
-  @receive_timeout 120_000
 
   @impl true
   def display_name, do: "Anthropic"
 
   @impl true
   def capabilities do
-    %{tools: true, streaming: false, reasoning: true}
+    %{tools: true, native_tools: true, streaming: false, reasoning: true}
   end
 
   @impl true
   def chat(messages, %{provider_settings: settings} = context) do
-    if blank?(settings.api_key) do
+    if HTTPHelpers.blank?(settings.api_key) do
       {:error, :missing_api_key}
     else
       {system, conversation} = split_messages(messages, context[:instructions])
 
-      request_body =
+      body =
         %{
           model: context[:model] || settings.model || @default_model,
-          messages: conversation,
+          messages: serialize_messages(conversation),
           max_tokens: @default_max_tokens
         }
         |> maybe_put(:system, system)
+        |> maybe_put(:tools, tools(context))
 
       url = String.trim_trailing(settings.api_base || @api_base, "/") <> "/messages"
+      headers = [{"x-api-key", settings.api_key}, {"anthropic-version", @anthropic_version}]
 
-      case Req.post(
-             url: url,
-             headers: [
-               {"x-api-key", settings.api_key},
-               {"anthropic-version", @anthropic_version}
-             ],
-             json: request_body,
-             receive_timeout: @receive_timeout
-           ) do
-        {:ok, %Req.Response{status: status, body: body}} when status in 200..299 ->
+      with {:ok, response} <- HTTPHelpers.post_json(url, headers, body, settings) do
+        blocks = blocks(response)
+        tool_calls = tool_calls(blocks)
+
+        if tool_calls != [] and response["stop_reason"] == "max_tokens" do
+          {:error, :incomplete_tool_call}
+        else
           {:ok,
            %{
-             content: extract_output_text(body),
-             usage: normalize_usage(body["usage"]),
+             content: blocks |> text() |> HTTPHelpers.reply_text(tool_calls),
+             tool_calls: tool_calls,
+             # Thinking blocks have to be sent back unchanged with the tool results.
+             replay: blocks,
+             usage: response["usage"],
              mode: :live
            }}
-
-        {:ok, %Req.Response{status: status, body: body}} ->
-          {:error, classify_http_error(status, body)}
-
-        {:error, exception} ->
-          {:error, classify_request_error(exception)}
+        end
       end
     end
   end
 
   @impl true
   def status(settings, _definition) do
-    cond do
-      blank?(settings.api_key) ->
-        %{
-          code: :missing_api_key,
-          message: "Set ANTHROPIC_API_KEY to enable Anthropic.",
-          ready?: false
-        }
-
-      true ->
-        %{code: :ready, message: "Anthropic is configured.", ready?: true}
+    if HTTPHelpers.blank?(settings.api_key) do
+      %{
+        code: :missing_api_key,
+        message: "Set ANTHROPIC_API_KEY to enable Anthropic.",
+        ready?: false
+      }
+    else
+      %{code: :ready, message: "Anthropic is configured.", ready?: true}
     end
   end
 
   # Separates the system prompt from conversation messages.
   # The system prompt comes from context[:instructions] or the first :system message.
   defp split_messages(messages, instructions) do
-    system =
-      case blank?(instructions) do
-        false ->
-          instructions
+    {system_messages, conversation} =
+      Enum.split_with(messages, fn message -> to_string(message[:role]) == "system" end)
 
-        true ->
-          case Enum.find(messages, fn m -> to_string(m[:role]) == "system" end) do
-            nil -> nil
-            msg -> msg[:content]
-          end
+    if HTTPHelpers.blank?(instructions) do
+      {List.first(system_messages)[:content], conversation}
+    else
+      {instructions, conversation}
+    end
+  end
+
+  defp tools(%{tool_calling: :native, tools: [_ | _] = tools}),
+    do: Enum.map(tools, &Tools.function_spec/1)
+
+  defp tools(_context), do: nil
+
+  # All results for one assistant turn must be in the single user message after it.
+  defp serialize_messages(messages) do
+    messages
+    |> Enum.chunk_by(&tool_result?/1)
+    |> Enum.flat_map(fn [first | _rest] = chunk ->
+      if tool_result?(first) do
+        [%{role: "user", content: Enum.map(chunk, &tool_result/1)}]
+      else
+        Enum.map(chunk, &serialize_message/1)
       end
+    end)
+  end
 
-    conversation =
-      messages
-      |> Enum.reject(fn m -> to_string(m[:role]) == "system" end)
-      |> Enum.map(&serialize_message/1)
+  defp tool_result?(message), do: is_binary(message[:tool_call_id])
 
-    {system, conversation}
+  defp tool_result(message) do
+    block = %{
+      type: "tool_result",
+      tool_use_id: call_id(message.tool_call_id),
+      content: message[:content] || ""
+    }
+
+    if message[:status] == :error, do: Map.put(block, :is_error, true), else: block
+  end
+
+  defp serialize_message(%{replay: [_ | _] = blocks}), do: %{role: "assistant", content: blocks}
+
+  defp serialize_message(%{tool_calls: [_ | _] = tool_calls} = message) do
+    text =
+      if HTTPHelpers.blank?(message[:content]),
+        do: [],
+        else: [%{type: "text", text: message.content}]
+
+    calls =
+      Enum.map(tool_calls, fn call ->
+        %{type: "tool_use", id: call_id(call.id), name: call.name, input: call.arguments}
+      end)
+
+    %{role: "assistant", content: text ++ calls}
   end
 
   defp serialize_message(message) do
@@ -125,37 +151,26 @@ defmodule Butler.Providers.Anthropic do
     end
   end
 
-  defp extract_output_text(%{"content" => content}) when is_list(content) do
-    content
-    |> Enum.flat_map(fn
-      %{"type" => "text", "text" => text} when is_binary(text) and text != "" -> [text]
-      _block -> []
-    end)
+  # After a fallback, ids can come from a provider that allows more characters.
+  defp call_id(id), do: String.replace(id, ~r/[^a-zA-Z0-9_-]/, "_")
+
+  defp blocks(%{"content" => blocks}) when is_list(blocks), do: blocks
+  defp blocks(_response), do: []
+
+  defp text(blocks) do
+    for(
+      %{"type" => "text", "text" => text} when is_binary(text) and text != "" <- blocks,
+      do: text
+    )
     |> Enum.join("\n\n")
-    |> case do
-      "" -> "The provider returned an empty response."
-      text -> text
-    end
   end
 
-  defp extract_output_text(_body), do: "The provider returned an empty response."
-
-  # Normalizes Anthropic usage (input_tokens/output_tokens) to the shape
-  # Butler expects (prompt_tokens/completion_tokens) for consistency.
-  defp normalize_usage(nil), do: nil
-
-  defp normalize_usage(usage) do
-    %{
-      "prompt_tokens" => usage["input_tokens"],
-      "completion_tokens" => usage["output_tokens"],
-      "total_tokens" => (usage["input_tokens"] || 0) + (usage["output_tokens"] || 0)
-    }
+  defp tool_calls(blocks) do
+    for %{"type" => "tool_use", "id" => id, "name" => name} = block <- blocks do
+      %{id: id, name: name, arguments: block["input"] || %{}}
+    end
   end
 
   defp maybe_put(map, _key, nil), do: map
   defp maybe_put(map, key, value), do: Map.put(map, key, value)
-
-  defp classify_http_error(status, body), do: HTTPHelpers.classify_http_error(status, body)
-  defp classify_request_error(exception), do: HTTPHelpers.classify_request_error(exception)
-  defp blank?(value), do: HTTPHelpers.blank?(value)
 end

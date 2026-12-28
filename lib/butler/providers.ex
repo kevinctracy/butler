@@ -26,7 +26,8 @@ defmodule Butler.Providers do
       requires_api_key: true,
       requires_model: true,
       headers: [],
-      request_options: []
+      request_options: [],
+      tool_calling: :native
     },
     internal: %{
       id: :internal,
@@ -39,7 +40,8 @@ defmodule Butler.Providers do
       requires_api_key: false,
       requires_model: false,
       headers: [],
-      request_options: []
+      request_options: [],
+      tool_calling: :text
     },
     openai: %{
       id: :openai,
@@ -52,7 +54,8 @@ defmodule Butler.Providers do
       requires_api_key: true,
       requires_model: true,
       headers: [],
-      request_options: []
+      request_options: [],
+      tool_calling: :native
     },
     openrouter: %{
       id: :openrouter,
@@ -65,7 +68,8 @@ defmodule Butler.Providers do
       requires_api_key: true,
       requires_model: true,
       headers: [],
-      request_options: []
+      request_options: [],
+      tool_calling: :native
     },
     groq: %{
       id: :groq,
@@ -78,7 +82,8 @@ defmodule Butler.Providers do
       requires_api_key: true,
       requires_model: true,
       headers: [],
-      request_options: []
+      request_options: [],
+      tool_calling: :native
     },
     xai: %{
       id: :xai,
@@ -91,7 +96,8 @@ defmodule Butler.Providers do
       requires_api_key: true,
       requires_model: true,
       headers: [],
-      request_options: []
+      request_options: [],
+      tool_calling: :native
     },
     together: %{
       id: :together,
@@ -104,7 +110,8 @@ defmodule Butler.Providers do
       requires_api_key: true,
       requires_model: true,
       headers: [],
-      request_options: []
+      request_options: [],
+      tool_calling: :native
     },
     fireworks: %{
       id: :fireworks,
@@ -117,7 +124,8 @@ defmodule Butler.Providers do
       requires_api_key: true,
       requires_model: true,
       headers: [],
-      request_options: []
+      request_options: [],
+      tool_calling: :native
     },
     deepinfra: %{
       id: :deepinfra,
@@ -130,7 +138,8 @@ defmodule Butler.Providers do
       requires_api_key: true,
       requires_model: true,
       headers: [],
-      request_options: []
+      request_options: [],
+      tool_calling: :native
     }
   }
 
@@ -298,6 +307,7 @@ defmodule Butler.Providers do
       )
 
     status = adapter_status(definition, settings)
+    capabilities = capabilities(definition)
 
     %{
       id: definition.id,
@@ -305,7 +315,8 @@ defmodule Butler.Providers do
       name: definition.name,
       requires_api_key: definition.requires_api_key,
       requires_model: definition.requires_model,
-      capabilities: capabilities(definition),
+      capabilities: capabilities,
+      tool_calling: tool_calling(settings, capabilities),
       model: settings.model,
       api_base: settings.api_base,
       ready?: status.ready?,
@@ -325,6 +336,7 @@ defmodule Butler.Providers do
       requires_api_key: false,
       requires_model: false,
       capabilities: %{tools: false, streaming: false, reasoning: false},
+      tool_calling: :text,
       model: config.model_override,
       api_base: config.api_base_override,
       ready?: false,
@@ -358,9 +370,18 @@ defmodule Butler.Providers do
         Keyword.get(options, :requires_model, Map.get(base_definition, :requires_model, true)),
       headers: Keyword.get(options, :headers, base_definition[:headers] || []),
       request_options:
-        Keyword.get(options, :request_options, base_definition[:request_options] || [])
+        Keyword.get(options, :request_options, base_definition[:request_options] || []),
+      tool_calling: Keyword.get(options, :tool_calling, base_definition[:tool_calling] || :text)
     }
   end
+
+  # Native tool calling needs both an adapter that supports it and a provider that
+  # is set to use it, because some models behind a compatible API do not.
+  defp tool_calling(%{tool_calling: mode}, %{native_tools: true})
+       when mode in [:native, "native"],
+       do: :native
+
+  defp tool_calling(_settings, _capabilities), do: :text
 
   defp capabilities(definition) do
     if adapter?(definition.adapter) do
